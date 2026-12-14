@@ -169,7 +169,7 @@ tr:hover td{background:rgba(255,255,255,.025)}
 <header>
 <div class="brand"><i></i>Flowbook</div>
 <nav id="nav" style="display:none"><a href="#overview">Overview</a><a href="#money">Money</a><a href="#businesses">Businesses</a><a href="#banks">Banks</a><a href="#contacts">Contacts</a><a href="#profile">Profile</a></nav>
-<div class="tools"><span class="status" id="st">Loading…</span><select id="cur" aria-label="Display currency" style="width:auto"></select><button class="s" id="lockb" hidden>Lock</button></div>
+<div class="tools"><span class="status" id="st">Loading…</span><label class="status" for="cur" title="Used for cash entries and as the default for new accounts">Main currency</label><select id="cur" style="width:auto" title="Used for cash entries and as the default for new accounts"></select><button class="s" id="lockb" hidden>Lock</button></div>
 </header>
 <main id="app" class="view"><p class="sub">Loading…</p></main>
 </div>
@@ -224,8 +224,9 @@ const NARROW=new Set(['GEL','TRY','AMD','AZN','UAH','RUB','KZT']);
 const curOpts=()=>CURS.map(x=>[x,curLabel(x)]);
 let cur='USD';try{cur=localStorage.getItem('fb-cur')||'USD'}catch(e){}
 $('#cur').innerHTML=CURS.map(x=>'<option value="'+x+'">'+curSym(x)+' '+x+'</option>').join('');if(!CURS.includes(cur))cur='USD';$('#cur').value=cur;
-const fmtC=(n,c)=>{c=c||cur;try{return new Intl.NumberFormat(undefined,{style:'currency',currency:c,currencyDisplay:NARROW.has(c)?'narrowSymbol':'symbol'}).format(n)}catch(e){return (+n).toFixed(2)+' '+c}};
-const fmt=(n,c)=>{try{return new Intl.NumberFormat(undefined,{style:'currency',currency:cur,currencyDisplay:NARROW.has(cur)?'narrowSymbol':'symbol',maximumFractionDigits:c?0:2,notation:c?'compact':'standard'}).format(n)}catch(e){return (+n).toFixed(2)}};
+const fmtC=(n,c,k)=>{c=c||cur;try{return new Intl.NumberFormat(undefined,{style:'currency',currency:c,currencyDisplay:NARROW.has(c)?'narrowSymbol':'symbol',maximumFractionDigits:k?0:2,notation:k?'compact':'standard'}).format(n)}catch(e){return (+n).toFixed(2)+' '+c}};
+let shown='';
+const fmt=(n,c)=>{const k=shown||cur;try{return new Intl.NumberFormat(undefined,{style:'currency',currency:k,currencyDisplay:NARROW.has(k)?'narrowSymbol':'symbol',maximumFractionDigits:c?0:2,notation:c?'compact':'standard'}).format(n)}catch(e){return (+n).toFixed(2)}};
 $('#cur').onchange=e=>{cur=e.target.value;try{localStorage.setItem('fb-cur',cur)}catch(x){}render()};
 const CATS_IN=['Salary','Bonus','Freelance','Sales','Services','Investment','Gift','Refund','Other income'];
 const CATS_OUT=['Rent','Groceries','Dining','Transport','Utilities','Subscriptions','Health','Shopping','Fun','Travel','Education','Supplies','Software','Payroll','Marketing','Taxes','Other expense'];
@@ -368,7 +369,7 @@ const mName=k=>mLabel(k)+' '+k.slice(0,4);
 const dueDate=(s,m)=>{const [y,mo]=m.split('-').map(Number);return m+'-'+pad(Math.min(Math.max(1,Math.round(+s.payDay)||1),new Date(y,mo,0).getDate()))};
 const gotFor=(s,m)=>S.tx.find(t=>t.salaryId===s.id&&t.forMonth===m);
 const dayDiff=(a,b)=>{const p=x=>{const [y,m,d]=x.split('-').map(Number);return new Date(y,m-1,d)};return Math.round((p(a)-p(b))/864e5)};
-const salCur=s=>{const a=s.accountId&&S.accounts.find(x=>x.id===s.accountId);return a&&a.currency||cur};
+const salCur=s=>{const a=s.accountId&&S.accounts.find(x=>x.id===s.accountId);return a&&a.currency||s.currency||cur};
 function openMonth(s){const cur=ym(today()),prev=monthsBack(2)[0];if(prev>=(s.since||cur)&&!gotFor(s,prev))return prev;return cur}
 function salStatus(s,m){
   const got=gotFor(s,m),due=dueDate(s,m),t=today(),c=salCur(s);
@@ -487,7 +488,7 @@ function txForm(t,preset){
     {k:'scope',l:'Book',t:'select',o:bizOpts},
     {k:'accountId',l:'Account',t:'select',o:accOpts},
     {k:'contactId',l:'Contact (who paid / who you paid)',t:'select',o:conOpts}
-  ],v,o=>{put('tx',o)},t?()=>del('tx',t.id):null);
+  ],v,o=>{put('tx',stampCur(o))},t?()=>del('tx',t.id):null);
 }
 function bizForm(b){form(b?'Edit business':'Create a business',[{k:'name',l:'Business name',req:1},{k:'industry',l:'Industry'},{k:'notes',l:'Notes',t:'area'}],b||{},o=>{put('biz',o);if(!b){view.biz=o.id;go('businesses')}},b?()=>{view.biz='';del('biz',b.id)}:null)}
 function conForm(c){form(c?'Edit contact':'New contact',[{k:'name',l:'Full name',req:1},{k:'role',l:'Role / title'},{k:'companyId',l:'Company',t:'select',o:comOpts},{k:'email',l:'Email',t:'email'},{k:'phone',l:'Phone',t:'tel'},{k:'notes',l:'Notes',t:'area'}],c||{},o=>{put('contacts',o)},c?()=>del('contacts',c.id):null)}
@@ -495,12 +496,12 @@ function comForm(c){form(c?'Edit company':'New company',[{k:'name',l:'Company na
 function personalForm(){form('Personal details',[{k:'photo',l:'Photo',t:'photo'},{k:'fullName',l:'Full name'},{k:'email',l:'Email',t:'email'},{k:'phone',l:'Phone',t:'tel'},{k:'address',l:'Address',t:'area'},{k:'birthday',l:'Date of birth',t:'date'}],prof(),o=>{o.id='me';put('profile',o)})}
 function salForm(x){form(x?'Edit salary':'Set up a salary',[{k:'name',l:'Name',req:1},{k:'employer',l:'Employer'},{k:'amount',l:'Expected amount each month (in the currency of the account it lands in)',t:'number',req:1},{k:'payDay',l:'Pay day (day of the month, 1 to 31)',t:'number',req:1},{k:'accountId',l:'Where it lands (default when you log it)',t:'select',o:accOpts},{k:'notes',l:'Notes',t:'area'}],x||{name:'My salary'},o=>{
   o.payDay=Math.round(o.payDay);if(!(o.payDay>=1&&o.payDay<=31))return 'Pay day must be a day of the month, from 1 to 31.';
-  if(!o.since)o.since=ym(today());put('salaries',o)},x?()=>del('salaries',x.id):null)}
+  if(!o.since)o.since=ym(today());put('salaries',stampCur(o))},x?()=>del('salaries',x.id):null)}
 function logSal(x,month){
   const m=month||openMonth(x),opts=monthsBack(6).reverse().map(k=>[k,mName(k)]);
   form('Log '+x.name,[{k:'amount',l:'Amount you actually received ('+salCur(x)+')',t:'number',req:1},{k:'date',l:'Date received',t:'date',req:1},{k:'forMonth',l:'Salary for',t:'select',o:()=>opts},{k:'accountId',l:'Where you received it (starts on the default you chose for this salary)',t:'select',o:()=>accOpts().map(([v,t])=>[v,v===(x.accountId||'')?'★ '+t+' (default)':t])},{k:'note',l:'Note'}],
   {type:'in',category:'Salary',scope:'',contactId:'',salaryId:x.id,amount:+x.amount||'',date:today(),forMonth:m,accountId:x.accountId||'',note:x.name},
-  o=>{if(S.tx.some(t=>t.salaryId===x.id&&t.forMonth===o.forMonth))return 'You already logged '+x.name+' for '+mName(o.forMonth)+'. Edit that entry instead.';put('tx',o)})}
+  o=>{if(S.tx.some(t=>t.salaryId===x.id&&t.forMonth===o.forMonth))return 'You already logged '+x.name+' for '+mName(o.forMonth)+'. Edit that entry instead.';if(!o.accountId)o.currency=salCur(x);put('tx',stampCur(o))})}
 function pickSal(){
   const ss=S.salaries;if(!ss.length)return salForm();if(ss.length===1)return logSal(ss[0]);
   form('Which salary?',[{k:'sid',l:'Salary',t:'select',o:()=>ss.map(x=>[x.id,x.name])}],{},o=>{logSal(ss.find(x=>x.id===o.sid));return false})}
@@ -517,7 +518,12 @@ function pwForm(){form('Username and password',[{k:'user',l:'Username',req:1,ac:
 /* ---------- maths ---------- */
 const sum=(l,ty)=>l.filter(t=>t.type===ty).reduce((a,t)=>a+(+t.amount||0),0);
 const byMonth=l=>{const m=monthsBack(12);return m.map(k=>{const x=l.filter(t=>ym(t.date)===k);return{k,i:sum(x,'in'),o:sum(x,'out')}})};
-const txCur=t=>{const a=t.accountId&&S.accounts.find(x=>x.id===t.accountId);return a&&a.currency||cur};
+const txCur=t=>{const a=t.accountId&&S.accounts.find(x=>x.id===t.accountId);return a&&a.currency||t.currency||cur};
+const stampCur=o=>{if(o.accountId)delete o.currency;else o.currency=o.currency||cur;return o};
+const curList=l=>{const m={};l.forEach(t=>{const c=txCur(t);m[c]=(m[c]||0)+(+t.amount||0)});return Object.keys(m).sort((a,b)=>m[b]-m[a])};
+function inCur(l){const cs=curList(l);if(!cs.includes(view.oc))view.oc=cs[0]||cur;shown=view.oc;return{cs,l:l.filter(t=>txCur(t)===view.oc)}}
+const curChips=cs=>cs.length>1?'<div class="chips"><span class="m" style="align-self:center">Show amounts in:</span>'+cs.map(c=>'<button class="chip'+(c===view.oc?' on':'')+'" data-oc="'+esc(c)+'">'+esc(curLabel(c))+'</button>').join('')+'</div><p class="note" style="margin:-4px 0 12px">Each currency is totalled on its own. Nothing is converted between currencies.</p>':'';
+const perCur=l=>curList(l).map(c=>{const x=l.filter(t=>txCur(t)===c);return fmtC(sum(x,'in'),c)+' in, '+fmtC(sum(x,'out'),c)+' out'}).join('; ');
 const accBal=a=>{const l=S.tx.filter(t=>t.accountId===a.id);return (+a.opening||0)+sum(l,'in')-sum(l,'out')};
 
 /* ---------- charts ---------- */
@@ -599,7 +605,7 @@ async function onLockSubmit(f){
 }
 
 /* ---------- views ---------- */
-const view={tab:'overview',biz:'',com:'',q:'',ty:'',sc:'*',mo:''};
+const view={oc:'',tab:'overview',biz:'',com:'',q:'',ty:'',sc:'*',mo:''};
 const demoNote=()=>'';
 const nameOf=(k,id)=>{const o=D()[k].find(x=>x.id===id);return o?o.name:''};
 function txTable(list,showBook){
@@ -615,12 +621,12 @@ function kpis(list,title){
 }
 const legend='<div class="legend"><span><b style="background:#3ee6a8"></b>Money in</span><span><b style="background:#ff6b5a"></b>Money out</span><span><b style="background:#9ad7ff;height:3px;vertical-align:3px"></b>Kept (net)</span></div>';
 function vOverview(){
-  const d=D(),p=d.tx.filter(t=>!t.scope),first=(prof().fullName||'').split(' ')[0];
+  const d=D(),{cs,l:p}=inCur(d.tx.filter(t=>!t.scope)),first=(prof().fullName||'').split(' ')[0];
   const yr=byMonth(p),best=yr.reduce((a,b)=>(b.i-b.o)>(a.i-a.o)?b:a,yr[0]);
   return '<h1>'+(p.length?(first?esc(first)+', you':'You')+' kept '+esc(fmt(yr.reduce((a,x)=>a+x.i-x.o,0)))+' in the last 12 months':'Your money, flowing')+'</h1><p class="sub">Personal books. '+(p.length?'Best month: '+mLabel(best.k)+', '+esc(fmt(best.i-best.o))+' kept.':'Nothing logged yet. Start by logging your salary, or fill in your profile.')+'</p>'+
   '<div class="bar2"><button class="p" data-new="salary">+ Log salary</button><button data-new="in">+ Income</button><button data-new="out">+ Expense</button></div>'+
-  salStrip()+kpis(p,'Personal balance')+'<div class="grid2"><div class="panel"><h2>Cash flow, 12 months</h2>'+legend+'<div class="fig"><svg id="ch"></svg></div></div><div class="panel">'+cats(p,true)+'</div></div>'+
-  '<div class="grid2"><div class="panel"><h2>Recent activity</h2>'+txTable(d.tx.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).slice(0,8),true)+'</div><div class="panel"><h2>Your businesses</h2>'+(d.biz.length?d.biz.map(b=>{const l=d.tx.filter(t=>t.scope===b.id),n=sum(l,'in')-sum(l,'out');return '<div class="person card" data-biz="'+esc(b.id)+'" tabindex="0"><div class="av" style="background:'+colorFor(b.name)+'">'+esc(initials(b.name))+'</div><div><b>'+esc(b.name)+'</b><div class="m">'+esc(b.industry||'Business')+'</div></div><span class="num '+(n>=0?'pos':'neg')+'">'+esc(fmt(n))+'</span></div>'}).join(''):'<p class="empty">No businesses yet.</p>')+'<button style="margin-top:12px" data-newbiz>+ Create a business</button></div></div>'+demoNote();
+  salStrip()+curChips(cs)+kpis(p,'Personal balance')+'<div class="grid2"><div class="panel"><h2>Cash flow, 12 months</h2>'+legend+'<div class="fig"><svg id="ch"></svg></div></div><div class="panel">'+cats(p,true)+'</div></div>'+
+  '<div class="grid2"><div class="panel"><h2>Recent activity</h2>'+txTable(d.tx.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).slice(0,8),true)+'</div><div class="panel"><h2>Your businesses</h2>'+(d.biz.length?d.biz.map(b=>{const l0=d.tx.filter(t=>t.scope===b.id),bc=curList(l0)[0]||cur,l=l0.filter(t=>txCur(t)===bc),n=sum(l,'in')-sum(l,'out');return '<div class="person card" data-biz="'+esc(b.id)+'" tabindex="0"><div class="av" style="background:'+colorFor(b.name)+'">'+esc(initials(b.name))+'</div><div><b>'+esc(b.name)+'</b><div class="m">'+esc(b.industry||'Business')+'</div></div><span class="num '+(n>=0?'pos':'neg')+'">'+esc(fmtC(n,bc))+'</span></div>'}).join(''):'<p class="empty">No businesses yet.</p>')+'<button style="margin-top:12px" data-newbiz>+ Create a business</button></div></div>'+demoNote();
 }
 function vMoney(){
   const d=D();let l=d.tx;
@@ -629,17 +635,17 @@ function vMoney(){
   if(view.mo)l=l.filter(t=>ym(t.date)===view.mo);
   if(view.q){const q=view.q.toLowerCase();l=l.filter(t=>[t.note,t.category,nameOf('contacts',t.contactId),nameOf('biz',t.scope)].join(' ').toLowerCase().includes(q))}
   const mos=[...new Set(d.tx.map(t=>ym(t.date)))].sort().reverse();
-  return '<h1>Money in and out</h1><p class="sub">Every salary, payment and bill, in one log. '+l.length+' shown: '+esc(fmt(sum(l,'in')))+' in, '+esc(fmt(sum(l,'out')))+' out, net <b class="'+(sum(l,'in')>=sum(l,'out')?'pos':'neg')+'">'+esc(fmt(sum(l,'in')-sum(l,'out')))+'</b>.</p>'+
+  return '<h1>Money in and out</h1><p class="sub">Every salary, payment and bill, in one log. '+l.length+' shown'+(l.length?': '+esc(perCur(l)):'')+'.</p>'+
   '<div class="bar2"><button class="p" data-new="salary">+ Log salary</button><button data-new="in">+ Income</button><button data-new="out">+ Expense</button></div>'+
   '<div class="panel"><div class="bar2"><input id="q" placeholder="Search description, category, contact" value="'+esc(view.q)+'"><select id="sc" aria-label="Book"><option value="*">All books</option>'+bizOpts().map(([a,b])=>'<option value="'+esc(a)+'"'+(view.sc===a?' selected':'')+'>'+esc(b)+'</option>').join('')+'</select><select id="ty" aria-label="Direction"><option value="">In and out</option><option value="in"'+(view.ty==='in'?' selected':'')+'>Money in</option><option value="out"'+(view.ty==='out'?' selected':'')+'>Money out</option></select><select id="mo" aria-label="Month"><option value="">Any month</option>'+mos.map(m=>'<option value="'+esc(m)+'"'+(view.mo===m?' selected':'')+'>'+mLabel(m)+' '+esc(m.slice(0,4))+'</option>').join('')+'</select></div>'+txTable(l,true)+'</div>'+demoNote();
 }
 function vBiz(){
   const d=D(),b=d.biz.find(x=>x.id===view.biz);
-  if(b){const l=d.tx.filter(t=>t.scope===b.id);
+  if(b){const l=d.tx.filter(t=>t.scope===b.id),{cs,l:lc}=inCur(l);
     return '<button class="back s" data-back>← All businesses</button><h1>'+esc(b.name)+'</h1><p class="sub">'+esc(b.industry||'Business')+(b.notes?'. '+esc(b.notes):'')+'</p><div class="bar2"><button class="p" data-new="in" data-scope="'+esc(b.id)+'">+ Income</button><button data-new="out" data-scope="'+esc(b.id)+'">+ Expense</button>'+(demo?'':'<button data-editbiz="'+esc(b.id)+'">Edit business</button>')+'</div>'+
-    kpis(l,'Business profit, all time')+'<div class="grid2"><div class="panel"><h2>Cash flow, 12 months</h2>'+legend+'<div class="fig"><svg id="ch"></svg></div></div><div class="panel">'+cats(l)+'</div></div><div class="panel"><h2>Ledger</h2>'+txTable(l,false)+'</div>'+demoNote()}
+    curChips(cs)+kpis(lc,'Business profit, all time')+'<div class="grid2"><div class="panel"><h2>Cash flow, 12 months</h2>'+legend+'<div class="fig"><svg id="ch"></svg></div></div><div class="panel">'+cats(lc)+'</div></div><div class="panel"><h2>Ledger</h2>'+txTable(l,false)+'</div>'+demoNote()}
   return '<h1>Businesses</h1><p class="sub">Each business keeps its own books, separate from your personal money.</p><div class="bar2"><button class="p" data-newbiz>+ Create a business</button></div>'+
-  (d.biz.length?'<div class="cards">'+d.biz.map(b=>{const l=d.tx.filter(t=>t.scope===b.id),i=sum(l,'in'),o=sum(l,'out');return '<div class="panel card" data-biz="'+esc(b.id)+'" tabindex="0"><div class="n">'+esc(b.name)+'</div><div class="m">'+esc(b.industry||'Business')+'</div>'+spark(l)+'<div class="row3"><span>In<b>'+esc(fmt(i,1))+'</b></span><span>Out<b>'+esc(fmt(o,1))+'</b></span><span>Profit<b class="'+(i>=o?'pos':'neg')+'">'+esc(fmt(i-o,1))+'</b></span></div></div>'}).join('')+'</div>':'<div class="panel empty">No businesses yet. Create one to log its sales and costs.</div>')+demoNote();
+  (d.biz.length?'<div class="cards">'+d.biz.map(b=>{const l0=d.tx.filter(t=>t.scope===b.id),bc=curList(l0)[0]||cur,l=l0.filter(t=>txCur(t)===bc),i=sum(l,'in'),o=sum(l,'out');return '<div class="panel card" data-biz="'+esc(b.id)+'" tabindex="0"><div class="n">'+esc(b.name)+'</div><div class="m">'+esc(b.industry||'Business')+'</div>'+spark(l)+'<div class="row3"><span>In<b>'+esc(fmtC(i,bc,1))+'</b></span><span>Out<b>'+esc(fmtC(o,bc,1))+'</b></span><span>Profit<b class="'+(i>=o?'pos':'neg')+'">'+esc(fmtC(i-o,bc,1))+'</b></span></div></div>'}).join('')+'</div>':'<div class="panel empty">No businesses yet. Create one to log its sales and costs.</div>')+demoNote();
 }
 function vContacts(){
   const d=D(),q=view.q.toLowerCase();
@@ -691,12 +697,12 @@ function render(){
   const app=$('#app');
   if(!inApp){if(lastLock!==phase){lastLock=phase;app.innerHTML=vLock();const i=app.querySelector('input');if(i&&phase!=='load')i.focus()}return}
   lastLock='';
-  demo=false;
+  demo=false;shown='';
   const a=document.activeElement,fid=a&&a.id==='q'?a.selectionStart:null;
   document.querySelectorAll('#nav a').forEach(x=>x.classList.toggle('on',x.getAttribute('href')==='#'+view.tab));
   app.innerHTML=view.tab==='money'?vMoney():view.tab==='businesses'?vBiz():view.tab==='contacts'?vContacts():view.tab==='profile'?vProfile():view.tab==='banks'?vBanks():vOverview();
   const ch=$('#ch');
-  if(ch)flow(ch,view.tab==='businesses'?D().tx.filter(t=>t.scope===view.biz):D().tx.filter(t=>!t.scope));
+  if(ch)flow(ch,(view.tab==='businesses'?D().tx.filter(t=>t.scope===view.biz):D().tx.filter(t=>!t.scope)).filter(t=>txCur(t)===(shown||cur)));
   countUp();
   if(fid!==null){const q=$('#q');if(q){q.focus();q.setSelectionRange(fid,fid)}}
 }
@@ -723,6 +729,7 @@ $('#app').addEventListener('click',e=>{
   else if(x=g('data-editcon'))conForm(S.contacts.find(y=>y.id===x.dataset.editcon));
   else if(x=g('data-editcom'))comForm(S.companies.find(y=>y.id===x.dataset.editcom));
   else if(x=g('data-com')){view.com=x.dataset.com;render()}
+  else if(x=g('data-oc')){view.oc=x.dataset.oc;render()}
   else if(x=g('data-pf')){const w=x.dataset.pf;w==='personal'?personalForm():w==='pw'?pwForm():lock()}
   else if(x=g('data-newacc'))accForm(null,x.dataset.newacc);
   else if(g('data-newbank'))bankForm();
