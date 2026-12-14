@@ -682,7 +682,7 @@ function vBanks(){
     (b.id?'<button style="margin-top:10px" data-newacc="'+esc(b.id)+'">+ Account at '+esc(b.name)+'</button>':'')+(b.notes?'<p class="note">'+esc(b.notes)+'</p>':'')+'</div>'};
   const loose=S.accounts.filter(a=>!S.banks.some(b=>b.id===a.bankId)),all=holdings(S.accounts);
   return '<h1>Banks</h1><p class="sub">Where your money is kept, and in which currencies. Balances are the balance you entered plus everything logged to the account since.</p>'+
-  '<div class="bar2"><button class="p" data-newbank>+ Add a bank</button><button data-newacc="">+ Add an account</button></div>'+
+  '<div class="bar2"><button class="p" data-newbank>+ Add a bank</button></div>'+
   (all.length?'<div class="kpis">'+all.map(([c,v])=>'<div class="panel kpi"><div class="l">Total in '+esc(curSym(c)+' '+c)+'</div><div class="v '+(v<0?'neg':'pos')+'">'+esc(fmtC(v,c))+'</div><div class="d">'+S.accounts.filter(a=>(a.currency||cur)===c).length+' account(s)</div></div>').join('')+'</div>':'')+
   (S.banks.length||loose.length?'<div class="cards banks">'+S.banks.map(b=>bankCard(b,S.accounts.filter(a=>a.bankId===b.id))).join('')+(loose.length?bankCard({name:'Other accounts',city:'',country:''},loose):'')+'</div>':'<div class="panel empty">No banks yet. Add your bank, where it is, then an account for each currency you hold there.</div>');
 }
