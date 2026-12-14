@@ -287,7 +287,9 @@ function useLocal(){
   try{VAULT=JSON.parse(localStorage.getItem('fb-vault')||'null')}catch(e){}
   vaultLoaded=true;KINDS.forEach(k=>loaded[k]=true);decide();
 }
-function decide(){if(DEK)return;const p=vaultLoaded?(VAULT?'login':'setup'):'load';if(p!==phase){phase=p;render()}}
+let resume=null,rawKey=null;
+function decide(){if(DEK)return;
+  if(resume&&vaultLoaded){const r=resume;resume=null;if(VAULT&&VAULT.key===r.v){crypto.subtle.importKey('raw',ub(r.k),AES,true,['encrypt','decrypt']).then(unlocked).catch(()=>decide());return}}const p=vaultLoaded?(VAULT?'login':'setup'):'load';if(p!==phase){phase=p;render()}}
 async function decryptAll(){
   const dk=DEK;
   for(const k of KINDS){
@@ -312,10 +314,11 @@ async function saveLocal(){localStorage.setItem('fb-enc',JSON.stringify(await en
 async function saveVault(V){if(mode==='db')await col('vault').doc('v').set(V);else localStorage.setItem('fb-vault',JSON.stringify(V))}
 async function unlocked(dek){
   DEK=dek;phase='app';lockMsg='';bump();
+  try{rawKey=b64(await crypto.subtle.exportKey('raw',dek))}catch(e){rawKey=null}
   if(mode==='db')await decryptAll();else{await loadLocal();render()}
   render();
 }
-function lock(){DEK=null;KINDS.forEach(k=>S[k]=[]);cache.clear();lastLock='';phase=VAULT?'login':'setup';$('#ov').classList.remove('on');render()}
+function lock(){DEK=null;rawKey=null;KINDS.forEach(k=>S[k]=[]);cache.clear();lastLock='';phase=VAULT?'login':'setup';$('#ov').classList.remove('on');render()}
 let idle;function bump(){clearTimeout(idle);if(DEK)idle=setTimeout(()=>{lockMsg='Locked after 15 minutes without activity.';lock()},900000)}
 ['pointerdown','keydown'].forEach(ev=>addEventListener(ev,bump,{passive:true}));
 $('#lockb').onclick=()=>lock();
@@ -453,7 +456,7 @@ function salForm(x){form(x?'Edit salary':'Set up a salary',[{k:'name',l:'Name',r
   if(!o.since)o.since=ym(today());put('salaries',o)},x?()=>del('salaries',x.id):null)}
 function logSal(x,month){
   const m=month||openMonth(x),opts=monthsBack(6).reverse().map(k=>[k,mName(k)]);
-  form('Log '+x.name,[{k:'amount',l:'Amount you actually received ('+salCur(x)+')',t:'number',req:1},{k:'date',l:'Date received',t:'date',req:1},{k:'forMonth',l:'Salary for',t:'select',o:()=>opts},{k:'accountId',l:'Where you received it',t:'select',o:accOpts},{k:'note',l:'Note'}],
+  form('Log '+x.name,[{k:'amount',l:'Amount you actually received ('+salCur(x)+')',t:'number',req:1},{k:'date',l:'Date received',t:'date',req:1},{k:'forMonth',l:'Salary for',t:'select',o:()=>opts},{k:'accountId',l:'Where you received it (starts on the default you chose for this salary)',t:'select',o:()=>accOpts().map(([v,t])=>[v,v===(x.accountId||'')?'★ '+t+' (default)':t])},{k:'note',l:'Note'}],
   {type:'in',category:'Salary',scope:'',contactId:'',salaryId:x.id,amount:+x.amount||'',date:today(),forMonth:m,accountId:x.accountId||'',note:x.name},
   o=>{if(S.tx.some(t=>t.salaryId===x.id&&t.forMonth===o.forMonth))return 'You already logged '+x.name+' for '+mName(o.forMonth)+'. Edit that entry instead.';put('tx',o)})}
 function pickSal(){
@@ -691,8 +694,11 @@ $('#app').addEventListener('click',e=>{
 $('#app').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('.card'))e.target.click()});
 $('#app').addEventListener('input',e=>{if(e.target.id==='q'){view.q=e.target.value;render()}});
 $('#app').addEventListener('change',e=>{const id=e.target.id;if(id==='sc'||id==='ty'||id==='mo'){view[id]=e.target.value;render()}});
-route();
-start();
+/* stay unlocked when the page moves to a newer version of the app (key kept in memory only, never saved) */
+const hot=window.claude&&window.claude.hot;
+if(hot&&hot.snapshot)hot.snapshot(()=>rawKey&&VAULT?{k:rawKey,v:VAULT.key,tab:view.tab,biz:view.biz,com:view.com}:{});
+const boot=d=>{if(d&&d.k&&d.v){resume={k:d.k,v:d.v};if(TABS.includes(d.tab)){view.tab=d.tab;view.biz=d.biz||'';view.com=d.com||''}}route();start()};
+if(hot&&hot.ready)hot.ready(boot);else boot((hot&&hot.data)||{});
 }
 </script>
 </body>
