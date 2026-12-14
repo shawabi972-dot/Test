@@ -107,6 +107,9 @@ tr:hover td{background:rgba(255,255,255,.025)}
 .item .t{display:flex;justify-content:space-between;gap:10px;align-items:center}
 .item .bar{margin:8px 0 4px}
 .back{margin-bottom:6px}
+.salx{margin-bottom:12px}
+.salx .t{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:flex-start}
+.salx .n{font:700 22px 'Space Grotesk',sans-serif}
 .tlist{display:grid;gap:8px}
 .titem{display:flex;gap:14px;align-items:center;text-align:left;padding:10px 14px;min-height:60px}
 .titem:hover{border-color:var(--in)}
@@ -180,7 +183,7 @@ tr:hover td{background:rgba(255,255,255,.025)}
 <div class="wrap">
 <header>
 <div class="brand"><i></i>Flowbook</div>
-<nav id="nav" style="display:none"><a href="#overview">Overview</a><a href="#money">Money</a><a href="#businesses">Businesses</a><a href="#banks">Banks</a><a href="#contacts">Contacts</a><a href="#profile">Profile</a></nav>
+<nav id="nav" style="display:none"><a href="#overview">Overview</a><a href="#money">Money</a><a href="#salaries">Salaries</a><a href="#businesses">Businesses</a><a href="#banks">Banks</a><a href="#contacts">Contacts</a><a href="#profile">Profile</a></nav>
 <div class="tools"><span class="status" id="st">Loading…</span><label class="status" for="cur" title="Used for cash entries and as the default for new accounts">Main currency</label><select id="cur" style="width:auto" title="Used for cash entries and as the default for new accounts"></select><button class="s" id="lockb" hidden>Lock</button></div>
 </header>
 <main id="app" class="view"><p class="sub">Loading…</p></main>
@@ -396,14 +399,14 @@ function salCard(s){
   const cur=ym(today()),prev=monthsBack(2)[0],st=salStatus(s,cur);
   const missPrev=prev>=(s.since||cur)&&!gotFor(s,prev);
   const hist=monthsBack(6).map(k=>{const g=gotFor(s,k),before=k<(s.since||cur);return '<span class="hm'+(g?' ok':before?' off':'')+'" title="'+esc(mName(k)+': '+(g?fmtC(+g.amount||0,salCur(s)):before?'before setup':'not logged'))+'"><b>'+mLabel(k)+'</b></span>'}).join('');
-  return '<div class="panel sal"><div class="t"><div><div class="n">'+esc(s.name)+'</div><div class="m">'+esc(fmtC(+s.amount||0,salCur(s)))+' expected on day '+(Math.round(+s.payDay)||1)+' each month'+(s.employer?' · '+esc(s.employer):'')+'</div><div class="m">'+(S.accounts.find(a=>a.id===s.accountId)?'Lands in '+esc(accLabel(S.accounts.find(a=>a.id===s.accountId))):'<span class="cash">Paid by hand (cash), not into a bank account.</span> <button class="s link" data-editsal="'+esc(s.id)+'">Link a bank account</button>')+'</div></div><button class="s" data-editsal="'+esc(s.id)+'">Edit</button></div>'+
+  return '<div class="panel sal"><div class="t"><div><div class="n">'+esc(s.name)+'</div><div class="m">'+esc(fmtC(+s.amount||0,salCur(s)))+' expected on day '+(Math.round(+s.payDay)||1)+' each month'+(s.employer?' · '+esc(s.employer):'')+'</div><div class="m">'+(S.accounts.find(a=>a.id===s.accountId)?'Lands in '+esc(accLabel(S.accounts.find(a=>a.id===s.accountId))):'<span class="cash">Paid by hand (cash), not into a bank account.</span> <a class="m" href="#salaries">Change it in Salaries</a>')+'</div></div></div>'+
   '<div class="stat '+st.cls+'">'+esc(st.txt)+'</div>'+
   (missPrev?'<div class="stat neg">'+esc(mName(prev))+' is not logged yet</div>':'')+
   '<div class="hist">'+hist+'</div>'+
-  '<div class="bar2" style="margin:10px 0 0">'+(missPrev?'<button class="o" data-logsal="'+esc(s.id)+'" data-month="'+prev+'">Log '+mLabel(prev)+'</button>':'')+(st.got?'<button data-edit="'+esc(st.got.id)+'">Edit '+mLabel(cur)+' entry</button>':'<button class="p" data-logsal="'+esc(s.id)+'" data-month="'+cur+'">Log '+mLabel(cur)+' salary</button>')+'</div></div>';
+  '<div class="bar2" style="margin:10px 0 0">'+(missPrev?'<button class="o" data-logsal="'+esc(s.id)+'" data-month="'+prev+'">Log '+mLabel(prev)+'</button>':'')+(st.got?'':'<button class="p" data-logsal="'+esc(s.id)+'" data-month="'+cur+'">Log '+mLabel(cur)+' salary</button>')+'</div></div>';
 }
 function salStrip(){
-  if(!S.salaries.length)return '<div class="panel sal-empty"><div><h2 style="margin:0 0 4px">Set up your salary</h2><p class="m" style="margin:0">Tell Flowbook how much you get paid and on which day. Each month it shows when your salary is due, and you log it in one tap when it arrives.</p></div><button class="p" data-newsal>+ Add a salary</button></div>';
+  if(!S.salaries.length)return '<div class="panel sal-empty"><div><h2 style="margin:0 0 4px">Set up your salary</h2><p class="m" style="margin:0">Tell Flowbook how much you get paid and on which day. Each month it shows when your salary is due, and you log it in one tap when it arrives.</p></div><a class="btn p" href="#salaries" style="display:inline-flex;align-items:center;text-decoration:none">Go to Salaries</a></div>';
   return '<div class="sals">'+S.salaries.map(salCard).join('')+'</div>';
 }
 
@@ -512,10 +515,10 @@ function salForm(x){form(x?'Edit salary':'Set up a salary',[{k:'name',l:'Name',r
 function logSal(x,month){
   const m=month||openMonth(x),opts=monthsBack(6).reverse().map(k=>[k,mName(k)]);
   form('Log '+x.name,[{k:'amount',l:'Amount you actually received ('+salCur(x)+')',t:'number',req:1},{k:'date',l:'Date received',t:'date',req:1},{k:'forMonth',l:'Salary for',t:'select',o:()=>opts},{k:'accountId',l:'Where you received it (starts on the default you chose for this salary)',t:'select',o:()=>accOpts().map(([v,t])=>[v,v===(x.accountId||'')?'★ '+t+' (default)':t])},{k:'note',l:'Note'}],
-  {type:'in',category:'Salary',scope:'',contactId:'',salaryId:x.id,amount:+x.amount||'',date:today(),forMonth:m,accountId:x.accountId||'',note:x.name},
+  {type:'in',category:'Salary',scope:'',contactId:'',salaryId:x.id,expected:+x.amount||0,amount:+x.amount||'',date:today(),forMonth:m,accountId:x.accountId||'',note:x.name},
   o=>{if(S.tx.some(t=>t.salaryId===x.id&&t.forMonth===o.forMonth))return 'You already logged '+x.name+' for '+mName(o.forMonth)+'. Edit that entry instead.';if(!o.accountId)o.currency=salCur(x);put('tx',stampCur(o))})}
 function pickSal(){
-  const ss=S.salaries;if(!ss.length)return salForm();if(ss.length===1)return logSal(ss[0]);
+  const ss=S.salaries;if(!ss.length)return go('salaries');if(ss.length===1)return logSal(ss[0]);
   form('Which salary?',[{k:'sid',l:'Salary',t:'select',o:()=>ss.map(x=>[x.id,x.name])}],{},o=>{logSal(ss.find(x=>x.id===o.sid));return false})}
 const ICON={
   cur:'<svg viewBox="0 0 24 24"><path d="M3 9 12 4l9 5M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/></svg>',
@@ -719,7 +722,6 @@ function vProfile(){
   '<div class="grid2e"><div class="col">'+
    '<div class="panel"><div class="person me"><div class="av big" style="background:'+colorFor(nm)+'">'+(okPhoto(p.photo)?'<img alt="" src="'+esc(p.photo)+'">':esc(initials(nm)))+'</div><div><h2 style="margin:0">'+esc(nm)+'</h2><div class="m">Signed in as '+esc(VAULT.user)+'</div></div><button class="s" data-pf="personal">Edit</button></div>'+
    dl([['Email',esc(p.email||'')],['Phone',esc(p.phone||'')],['Address',esc(p.address||'')],['Date of birth',p.birthday?fDate(p.birthday):'']])+'</div>'+
-   '<div class="panel"><div class="head"><h2>Salaries</h2><button class="s" data-newsal>+ Add</button></div>'+(S.salaries.length?S.salaries.map(x=>'<div class="item"><div class="t"><div><b>'+esc(x.name)+'</b><div class="m">'+esc(fmtC(+x.amount||0,salCur(x)))+' on day '+(Math.round(+x.payDay)||1)+' each month'+(x.employer?' · '+esc(x.employer):'')+(S.accounts.find(a=>a.id===x.accountId)?' · into '+esc(S.accounts.find(a=>a.id===x.accountId).name):'')+'</div></div><button class="s" data-editsal="'+esc(x.id)+'">Edit</button></div></div>').join(''):'<p class="empty">No salary set up yet. Add one to get a monthly reminder of when it is due.</p>')+'</div>'+
    '<div class="panel"><div class="head"><h2>Security</h2></div><p class="m" style="margin:0 0 12px">Your data is encrypted on this device with AES-256 before it is saved. It locks after 15 minutes without activity. There is no password reset, so keep your password somewhere safe.</p><div class="bar2" style="margin:0"><button data-pf="pw">Change username or password</button><button data-pf="lock">Lock now</button></div></div>'+
   '</div><div class="col">'+
    '<div class="panel"><div class="head"><h2>Banks</h2><a class="btn s" href="#banks" style="display:inline-flex;align-items:center;text-decoration:none">Open banks</a></div><p class="m" style="margin:0">'+(S.banks.length?S.banks.length+' bank'+(S.banks.length===1?'':'s')+', '+S.accounts.length+' account'+(S.accounts.length===1?'':'s')+'. '+esc(holdings(S.accounts).map(([c,v])=>fmtC(v,c)).join(' · ')):'Add your banks, where they are, and the currencies you hold, in the Banks tab.')+'</p></div>'+
@@ -749,6 +751,20 @@ function vBanks(){
   (all.length?'<div class="kpis">'+all.map(([c,v])=>'<div class="panel kpi"><div class="l">Total in '+esc(curSym(c)+' '+c)+'</div><div class="v '+(v<0?'neg':'pos')+'">'+esc(fmtC(v,c))+'</div><div class="d">'+S.accounts.filter(a=>(a.currency||cur)===c).length+' account(s)</div></div>').join('')+'</div>':'')+
   (S.banks.length||loose.length?'<div class="cards banks">'+S.banks.map(b=>bankCard(b,S.accounts.filter(a=>a.bankId===b.id))).join('')+(loose.length?bankCard({name:'Other accounts',city:'',country:''},loose):'')+'</div>':'<div class="panel empty">No banks yet. Add your bank, where it is, then an account for each currency you hold there.</div>');
 }
+function vSalaries(){
+  const head='<h1>Salaries</h1><p class="sub">Set up each salary once: how much you expect and on which day. Edit them here, and see every month you logged, expected against received.</p><div class="bar2"><button class="p" data-newsal>+ New salary</button></div>';
+  if(!S.salaries.length)return head+'<div class="panel empty">No salaries yet. Click New salary to add your first one.</div>';
+  const cm=ym(today());
+  return head+S.salaries.map(x=>{
+    const c=salCur(x),st=salStatus(x,cm),logs=S.tx.filter(t=>t.salaryId===x.id).sort((a,b)=>String(b.forMonth).localeCompare(String(a.forMonth)));
+    const acc=S.accounts.find(a=>a.id===x.accountId),yr=String(new Date().getFullYear()),ty=logs.filter(t=>String(t.forMonth).startsWith(yr)),tot=ty.reduce((a,t)=>a+(+t.amount||0),0);
+    const rows=logs.map(t=>{const e=+t.expected||+x.amount||0,r=+t.amount||0,d=r-e,ta=S.accounts.find(a=>a.id===t.accountId);
+      return '<tr><td data-l="Month" style="white-space:nowrap">'+esc(mName(t.forMonth||ym(t.date)))+'</td><td data-l="Received on" style="white-space:nowrap">'+fDate(t.date)+'</td><td data-l="Expected" class="num">'+esc(fmtC(e,txCur(t)))+'</td><td data-l="Received" class="num pos">'+esc(fmtC(r,txCur(t)))+'</td><td data-l="Difference" class="num '+(d<0?'neg':d>0?'pos':'')+'">'+(Math.abs(d)<.01?'—':(d>0?'+':'−')+esc(fmtC(Math.abs(d),txCur(t))))+'</td><td data-l="Where">'+(ta?esc(ta.name):'<span class="cash">Cash</span>')+'</td><td class="act"><button class="s" data-edit="'+esc(t.id)+'">Edit</button></td></tr>'}).join('');
+    return '<div class="panel salx"><div class="t"><div><div class="n">'+esc(x.name)+'</div><div class="m">'+esc(fmtC(+x.amount||0,c))+' expected on day '+(Math.round(+x.payDay)||1)+' each month'+(x.employer?' · '+esc(x.employer):'')+'</div><div class="m">'+(acc?'Lands in '+esc(accLabel(acc)):'<span class="cash">Paid by hand (cash), not into a bank account.</span>')+'</div></div><div class="bar2" style="margin:0">'+(st.got?'':'<button class="p" data-logsal="'+esc(x.id)+'" data-month="'+cm+'">Log '+mLabel(cm)+'</button>')+'<button data-editsal="'+esc(x.id)+'">Edit salary</button></div></div>'+
+      '<div class="stat '+st.cls+'">'+esc(st.txt)+'</div>'+
+      (ty.length?'<p class="m" style="margin:6px 0 0">'+esc(yr)+' so far: '+esc(fmtC(tot,c))+' received over '+ty.length+' month'+(ty.length===1?'':'s')+', about '+esc(fmtC(tot/ty.length,c))+' a month.</p>':'')+
+      (logs.length?'<div class="scroll" style="margin-top:10px"><table class="stack"><thead><tr><th>Month</th><th>Received on</th><th class="num">Expected</th><th class="num">Received</th><th class="num">Difference</th><th>Where</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="empty">Nothing logged yet for this salary.</p>')+'</div>'}).join('');
+}
 function render(){
   const inApp=phase==='app';$('#nav').style.display=inApp?'':'none';$('#lockb').hidden=!inApp;
   const app=$('#app');
@@ -757,13 +773,13 @@ function render(){
   demo=false;shown='';
   const a=document.activeElement,fid=a&&a.id==='q'?a.selectionStart:null;
   document.querySelectorAll('#nav a').forEach(x=>x.classList.toggle('on',x.getAttribute('href')==='#'+view.tab));
-  app.innerHTML=view.tab==='money'?vMoney():view.tab==='businesses'?vBiz():view.tab==='contacts'?vContacts():view.tab==='profile'?vProfile():view.tab==='banks'?vBanks():vOverview();
+  app.innerHTML=view.tab==='money'?vMoney():view.tab==='businesses'?vBiz():view.tab==='contacts'?vContacts():view.tab==='profile'?vProfile():view.tab==='banks'?vBanks():view.tab==='salaries'?vSalaries():vOverview();
   const ch=$('#ch');
   if(ch)flow(ch,(view.tab==='businesses'?D().tx.filter(t=>t.scope===view.biz):D().tx.filter(t=>!t.scope)).filter(t=>txCur(t)===(shown||cur)));
   countUp();
   if(fid!==null){const q=$('#q');if(q){q.focus();q.setSelectionRange(fid,fid)}}
 }
-const TABS=['overview','money','businesses','banks','contacts','profile'];
+const TABS=['overview','money','salaries','businesses','banks','contacts','profile'];
 function go(t){view.tab=t;if(location.hash!=='#'+t)location.hash=t;render()}
 function route(){const h=location.hash.slice(1);const t=TABS.includes(h)?h:'overview';if(t!==view.tab){view.tab=t;view.q='';if(t!=='businesses')view.biz='';if(t!=='contacts')view.com=''}render()}
 addEventListener('hashchange',route);
