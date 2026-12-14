@@ -107,6 +107,7 @@ tr:hover td{background:rgba(255,255,255,.025)}
 .item .t{display:flex;justify-content:space-between;gap:10px;align-items:center}
 .item .bar{margin:8px 0 4px}
 .back{margin-bottom:6px}
+.where{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}.where .blogo{transform:scale(.8);margin:-4px}
 .salx{margin-bottom:12px}
 .salx .t{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:flex-start}
 .salx .n{font:700 22px 'Space Grotesk',sans-serif}
@@ -479,7 +480,8 @@ const bizOpts=()=>[['','Personal'],...D().biz.map(b=>[b.id,b.name])];
 const conOpts=()=>[['','No contact'],...D().contacts.map(c=>[c.id,c.name])];
 const comOpts=()=>[['','No company'],...D().companies.map(c=>[c.id,c.name])];
 const bankName=id=>(S.banks.find(b=>b.id===id)||{}).name||'';
-const accLabel=a=>a.name+(isCard(a)?' ('+normType(a.type).toLowerCase()+')':'')+' · '+curSym(a.currency||cur)+' '+(a.currency||cur)+(bankName(a.bankId)?' · '+bankName(a.bankId):'');
+const accWhere=a=>{const b=S.banks.find(x=>x.id===a.bankId);return '<span class="where">'+(b?bankBadge(b)+'<span><b>'+esc(b.name)+'</b> · '+esc(a.name)+'</span>':'<span>'+esc(a.name)+'</span>')+'</span>'};
+const accLabel=a=>(bankName(a.bankId)?bankName(a.bankId)+' · ':'')+a.name+(isCard(a)?' ('+normType(a.type).toLowerCase()+')':'')+' · '+curSym(a.currency||cur)+' '+(a.currency||cur);
 const accOpts=()=>[['','Cash: paid by hand (no bank account)'],...S.accounts.map(a=>[a.id,accLabel(a)]),['__new','+ Add a new bank account…']];
 function quickAcc(done,cancel){
   form('New bank account',[{k:'bankId',l:'Bank',t:'select',o:()=>[...S.banks.map(b=>[b.id,b.name+(b.country?' ('+b.country+')':'')]),['__newbank','+ A new bank']]},
@@ -759,7 +761,7 @@ function vSalaries(){
     const c=salCur(x),st=salStatus(x,cm),logs=S.tx.filter(t=>t.salaryId===x.id).sort((a,b)=>String(b.forMonth).localeCompare(String(a.forMonth)));
     const acc=S.accounts.find(a=>a.id===x.accountId),yr=String(new Date().getFullYear()),ty=logs.filter(t=>String(t.forMonth).startsWith(yr)),tot=ty.reduce((a,t)=>a+(+t.amount||0),0);
     const rows=logs.map(t=>{const e=+t.expected||+x.amount||0,r=+t.amount||0,d=r-e,ta=S.accounts.find(a=>a.id===t.accountId);
-      return '<tr><td data-l="Month" style="white-space:nowrap">'+esc(mName(t.forMonth||ym(t.date)))+'</td><td data-l="Received on" style="white-space:nowrap">'+fDate(t.date)+'</td><td data-l="Expected" class="num">'+esc(fmtC(e,txCur(t)))+'</td><td data-l="Received" class="num pos">'+esc(fmtC(r,txCur(t)))+'</td><td data-l="Difference" class="num '+(d<0?'neg':d>0?'pos':'')+'">'+(Math.abs(d)<.01?'—':(d>0?'+':'−')+esc(fmtC(Math.abs(d),txCur(t))))+'</td><td data-l="Where">'+(ta?esc(ta.name):'<span class="cash">Cash</span>')+'</td><td class="act"><button class="s" data-edit="'+esc(t.id)+'">Edit</button></td></tr>'}).join('');
+      return '<tr><td data-l="Month" style="white-space:nowrap">'+esc(mName(t.forMonth||ym(t.date)))+'</td><td data-l="Received on" style="white-space:nowrap">'+fDate(t.date)+'</td><td data-l="Expected" class="num">'+esc(fmtC(e,txCur(t)))+'</td><td data-l="Received" class="num pos">'+esc(fmtC(r,txCur(t)))+'</td><td data-l="Difference" class="num '+(d<0?'neg':d>0?'pos':'')+'">'+(Math.abs(d)<.01?'—':(d>0?'+':'−')+esc(fmtC(Math.abs(d),txCur(t))))+'</td><td data-l="Where">'+(ta?accWhere(ta):'<span class="cash">Cash</span>')+'</td><td class="act"><button class="s" data-edit="'+esc(t.id)+'">Edit</button></td></tr>'}).join('');
     return '<div class="panel salx"><div class="t"><div><div class="n">'+esc(x.name)+'</div><div class="m">'+esc(fmtC(+x.amount||0,c))+' expected on day '+(Math.round(+x.payDay)||1)+' each month'+(x.employer?' · '+esc(x.employer):'')+'</div><div class="m">'+(acc?'Lands in '+esc(accLabel(acc)):'<span class="cash">Paid by hand (cash), not into a bank account.</span>')+'</div></div><div class="bar2" style="margin:0">'+(st.got?'':'<button class="p" data-logsal="'+esc(x.id)+'" data-month="'+cm+'">Log '+mLabel(cm)+'</button>')+'<button data-editsal="'+esc(x.id)+'">Edit salary</button></div></div>'+
       '<div class="stat '+st.cls+'">'+esc(st.txt)+'</div>'+
       (ty.length?'<p class="m" style="margin:6px 0 0">'+esc(yr)+' so far: '+esc(fmtC(tot,c))+' received over '+ty.length+' month'+(ty.length===1?'':'s')+', about '+esc(fmtC(tot/ty.length,c))+' a month.</p>':'')+
