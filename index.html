@@ -203,11 +203,16 @@ const monthsBack=n=>{const d=new Date(),o=[];for(let i=n-1;i>=0;i--){const x=new
 const mLabel=k=>MN[+k.slice(5)-1]||'';
 const fDate=s=>{const [y,m,d]=String(s).split('-');return y&&m&&d?(+d)+' '+MN[+m-1]+' '+esc(y):esc(s)};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const CURS=['USD','EUR','GBP','ILS','JOD','AED','SAR','EGP','TRY','CHF','CAD','AUD','JPY','CNY','INR','RUB','BRL','MXN','ZAR','SEK','NOK','DKK','PLN'];
+const CUR_INFO={ILS:['₪','Israeli shekel'],GEL:['₾','Georgian lari'],USD:['$','US dollar'],EUR:['€','Euro'],GBP:['£','British pound'],JOD:['JD','Jordanian dinar'],AED:['د.إ','UAE dirham'],SAR:['﷼','Saudi riyal'],EGP:['E£','Egyptian pound'],TRY:['₺','Turkish lira'],AMD:['֏','Armenian dram'],AZN:['₼','Azerbaijani manat'],UAH:['₴','Ukrainian hryvnia'],RUB:['₽','Russian ruble'],KZT:['₸','Kazakh tenge'],CHF:['Fr','Swiss franc'],PLN:['zł','Polish zloty'],SEK:['kr','Swedish krona'],NOK:['kr','Norwegian krone'],DKK:['kr','Danish krone'],CAD:['C$','Canadian dollar'],AUD:['A$','Australian dollar'],JPY:['¥','Japanese yen'],CNY:['¥','Chinese yuan'],INR:['₹','Indian rupee'],BRL:['R$','Brazilian real'],MXN:['MX$','Mexican peso'],ZAR:['R','South African rand']};
+const CURS=Object.keys(CUR_INFO);
+const curSym=c=>(CUR_INFO[c]||[c])[0];
+const curLabel=c=>curSym(c)+' '+c+' · '+((CUR_INFO[c]||[])[1]||c);
+const NARROW=new Set(['GEL','TRY','AMD','AZN','UAH','RUB','KZT']);
+const curOpts=()=>CURS.map(x=>[x,curLabel(x)]);
 let cur='USD';try{cur=localStorage.getItem('fb-cur')||'USD'}catch(e){}
-$('#cur').innerHTML=CURS.map(x=>'<option>'+x+'</option>').join('');$('#cur').value=cur;
-const fmtC=(n,c)=>{try{return new Intl.NumberFormat(undefined,{style:'currency',currency:c||cur}).format(n)}catch(e){return (+n).toFixed(2)+' '+c}};
-const fmt=(n,c)=>{try{return new Intl.NumberFormat(undefined,{style:'currency',currency:cur,maximumFractionDigits:c?0:2,notation:c?'compact':'standard'}).format(n)}catch(e){return (+n).toFixed(2)}};
+$('#cur').innerHTML=CURS.map(x=>'<option value="'+x+'">'+curSym(x)+' '+x+'</option>').join('');if(!CURS.includes(cur))cur='USD';$('#cur').value=cur;
+const fmtC=(n,c)=>{c=c||cur;try{return new Intl.NumberFormat(undefined,{style:'currency',currency:c,currencyDisplay:NARROW.has(c)?'narrowSymbol':'symbol'}).format(n)}catch(e){return (+n).toFixed(2)+' '+c}};
+const fmt=(n,c)=>{try{return new Intl.NumberFormat(undefined,{style:'currency',currency:cur,currencyDisplay:NARROW.has(cur)?'narrowSymbol':'symbol',maximumFractionDigits:c?0:2,notation:c?'compact':'standard'}).format(n)}catch(e){return (+n).toFixed(2)}};
 $('#cur').onchange=e=>{cur=e.target.value;try{localStorage.setItem('fb-cur',cur)}catch(x){}render()};
 const CATS_IN=['Salary','Bonus','Freelance','Sales','Services','Investment','Gift','Refund','Other income'];
 const CATS_OUT=['Rent','Groceries','Dining','Transport','Utilities','Subscriptions','Health','Shopping','Fun','Travel','Education','Supplies','Software','Payroll','Marketing','Taxes','Other expense'];
@@ -413,12 +418,12 @@ const bizOpts=()=>[['','Personal'],...D().biz.map(b=>[b.id,b.name])];
 const conOpts=()=>[['','No contact'],...D().contacts.map(c=>[c.id,c.name])];
 const comOpts=()=>[['','No company'],...D().companies.map(c=>[c.id,c.name])];
 const bankName=id=>(S.banks.find(b=>b.id===id)||{}).name||'';
-const accLabel=a=>a.name+' · '+(a.currency||cur)+(bankName(a.bankId)?' · '+bankName(a.bankId):'');
+const accLabel=a=>a.name+' · '+curSym(a.currency||cur)+' '+(a.currency||cur)+(bankName(a.bankId)?' · '+bankName(a.bankId):'');
 const accOpts=()=>[['','Cash: paid by hand (no bank account)'],...S.accounts.map(a=>[a.id,accLabel(a)]),['__new','+ Add a new bank account…']];
 function quickAcc(done,cancel){
   form('New bank account',[{k:'bankId',l:'Bank',t:'select',o:()=>[...S.banks.map(b=>[b.id,b.name+(b.country?' ('+b.country+')':'')]),['__newbank','+ A new bank']]},
     {k:'bankName',l:'New bank name',req:1,when:['bankId','__newbank']},{k:'country',l:'Country',req:1,when:['bankId','__newbank']},{k:'city',l:'City',when:['bankId','__newbank']},
-    {k:'name',l:'Account nickname',req:1},{k:'currency',l:'Currency held',t:'select',o:()=>CURS.map(x=>[x,x])},{k:'type',l:'Type',t:'select',o:()=>['Current / checking','Savings','Deposit','Credit card','Investment','Other'].map(x=>[x,x])},{k:'opening',l:'Balance today',t:'number'}],
+    {k:'name',l:'Account nickname',req:1},{k:'currency',l:'Currency held',t:'select',o:()=>curOpts()},{k:'type',l:'Type',t:'select',o:()=>['Current / checking','Savings','Deposit','Credit card','Investment','Other'].map(x=>[x,x])},{k:'opening',l:'Balance today',t:'number'}],
     {bankId:S.banks.length?S.banks[0].id:'__newbank',name:'Current account',currency:cur,type:'Current / checking'},
     o=>{let bid=o.bankId;
       if(bid==='__newbank'){const b={id:uid(),name:o.bankName,country:o.country,city:o.city||'',branch:'',notes:''};put('banks',b);bid=b.id}
@@ -454,7 +459,7 @@ function logSal(x,month){
 function pickSal(){
   const ss=S.salaries;if(!ss.length)return salForm();if(ss.length===1)return logSal(ss[0]);
   form('Which salary?',[{k:'sid',l:'Salary',t:'select',o:()=>ss.map(x=>[x.id,x.name])}],{},o=>{logSal(ss.find(x=>x.id===o.sid));return false})}
-function accForm(a,bankId){form(a?'Edit account':'Add an account',[{k:'name',l:'Account nickname',req:1},{k:'bankId',l:'Bank',t:'select',o:bankOpts},{k:'currency',l:'Currency held',t:'select',o:()=>CURS.map(x=>[x,x])},{k:'type',l:'Type',t:'select',o:()=>['Current / checking','Savings','Deposit','Credit card','Cash','Investment','Other'].map(x=>[x,x])},{k:'last4',l:'Last 4 digits of account or card (optional)'},{k:'opening',l:'Balance today',t:'number'}],a||{bankId:bankId||'',currency:cur},o=>{o.last4=String(o.last4||'').replace(/\D/g,'').slice(-4);put('accounts',o)},a?()=>del('accounts',a.id):null)}
+function accForm(a,bankId){form(a?'Edit account':'Add an account',[{k:'name',l:'Account nickname',req:1},{k:'bankId',l:'Bank',t:'select',o:bankOpts},{k:'currency',l:'Currency held',t:'select',o:()=>curOpts()},{k:'type',l:'Type',t:'select',o:()=>['Current / checking','Savings','Deposit','Credit card','Cash','Investment','Other'].map(x=>[x,x])},{k:'last4',l:'Last 4 digits of account or card (optional)'},{k:'opening',l:'Balance today',t:'number'}],a||{bankId:bankId||'',currency:cur},o=>{o.last4=String(o.last4||'').replace(/\D/g,'').slice(-4);put('accounts',o)},a?()=>del('accounts',a.id):null)}
 function bankForm(b){form(b?'Edit bank':'Add a bank',[{k:'name',l:'Bank name',req:1},{k:'country',l:'Country',req:1},{k:'city',l:'City'},{k:'branch',l:'Branch or address'},{k:'notes',l:'Notes',t:'area'}],b||{},o=>{put('banks',o)},b?()=>{if(S.accounts.some(a=>a.bankId===b.id))return toast('Move or delete this bank\'s accounts first.');del('banks',b.id)}:null)}
 function goalForm(g){form(g?'Edit goal':'New savings goal',[{k:'name',l:'Goal',req:1},{k:'target',l:'Target amount ('+cur+')',t:'number',req:1},{k:'saved',l:'Saved so far ('+cur+')',t:'number'},{k:'deadline',l:'Target date',t:'date'}],g||{},o=>{put('goals',o)},g?()=>del('goals',g.id):null)}
 function budForm(b){form(b?'Edit budget':'New monthly budget',[{k:'category',l:'Category',t:'select',o:()=>CATS_OUT.map(x=>[x,x])},{k:'limit',l:'Monthly limit ('+cur+')',t:'number',req:1}],b||{},o=>{if(!b&&S.budgets.some(x=>x.category===o.category))return 'You already have a budget for '+o.category+'. Edit that one instead.';put('budgets',o)},b?()=>del('budgets',b.id):null)}
@@ -624,16 +629,16 @@ function vProfile(){
 function holdings(accs){const h={};accs.forEach(a=>{const c=a.currency||cur;h[c]=(h[c]||0)+accBal(a)});return Object.entries(h).sort((a,b)=>b[1]-a[1])}
 function vBanks(){
   const accRow=a=>{const sal=S.salaries.filter(x=>x.accountId===a.id).map(x=>x.name);const bal=accBal(a);
-    return '<div class="person"><div class="av" style="border-radius:12px;background:'+colorFor(a.currency||cur)+';font-size:13px">'+esc(a.currency||cur)+'</div><div><b>'+esc(a.name)+'</b> <span class="tag">'+esc(a.type||'Account')+'</span><div class="m">'+(a.last4?'•••• '+esc(a.last4):'')+(sal.length?(a.last4?' · ':'')+'<span class="pos">Salary lands here: '+sal.map(esc).join(', ')+'</span>':'')+'</div></div><div style="text-align:right"><div class="num '+(bal<0?'neg':'')+'">'+esc(fmtC(bal,a.currency||cur))+'</div><button class="s link" data-editacc="'+esc(a.id)+'">Edit</button></div></div>'};
+    return '<div class="person"><div class="av" style="border-radius:12px;background:'+colorFor(a.currency||cur)+';font-size:18px">'+esc(curSym(a.currency||cur))+'</div><div><b>'+esc(a.name)+'</b> <span class="tag">'+esc(a.type||'Account')+'</span><div class="m">'+(a.last4?'•••• '+esc(a.last4):'')+(sal.length?(a.last4?' · ':'')+'<span class="pos">Salary lands here: '+sal.map(esc).join(', ')+'</span>':'')+'</div></div><div style="text-align:right"><div class="num '+(bal<0?'neg':'')+'">'+esc(fmtC(bal,a.currency||cur))+'</div><button class="s link" data-editacc="'+esc(a.id)+'">Edit</button></div></div>'};
   const bankCard=(b,accs)=>{const h=holdings(accs);
     return '<div class="panel bank"><div class="t"><div><div class="n">'+esc(b.name)+'</div><div class="m">'+esc([b.branch,b.city,b.country].filter(Boolean).join(', ')||'Location not set')+'</div></div>'+(b.id?'<button class="s" data-editbank="'+esc(b.id)+'">Edit</button>':'')+'</div>'+
-    (h.length?'<div class="hold">'+h.map(([c,v])=>'<div><span>'+esc(c)+'</span><b class="'+(v<0?'neg':'')+'">'+esc(fmtC(v,c))+'</b></div>').join('')+'</div>':'')+
+    (h.length?'<div class="hold">'+h.map(([c,v])=>'<div><span>'+esc(curSym(c)+' '+c)+'</span><b class="'+(v<0?'neg':'')+'">'+esc(fmtC(v,c))+'</b></div>').join('')+'</div>':'')+
     (accs.length?accs.map(accRow).join(''):'<p class="empty">No accounts yet. Add one for each currency you hold here.</p>')+
     (b.id?'<button style="margin-top:10px" data-newacc="'+esc(b.id)+'">+ Account at '+esc(b.name)+'</button>':'')+(b.notes?'<p class="note">'+esc(b.notes)+'</p>':'')+'</div>'};
   const loose=S.accounts.filter(a=>!S.banks.some(b=>b.id===a.bankId)),all=holdings(S.accounts);
   return '<h1>Banks</h1><p class="sub">Where your money is kept, and in which currencies. Balances are the balance you entered plus everything logged to the account since.</p>'+
   '<div class="bar2"><button class="p" data-newbank>+ Add a bank</button><button data-newacc="">+ Add an account</button></div>'+
-  (all.length?'<div class="kpis">'+all.map(([c,v])=>'<div class="panel kpi"><div class="l">Total in '+esc(c)+'</div><div class="v '+(v<0?'neg':'pos')+'">'+esc(fmtC(v,c))+'</div><div class="d">'+S.accounts.filter(a=>(a.currency||cur)===c).length+' account(s)</div></div>').join('')+'</div>':'')+
+  (all.length?'<div class="kpis">'+all.map(([c,v])=>'<div class="panel kpi"><div class="l">Total in '+esc(curSym(c)+' '+c)+'</div><div class="v '+(v<0?'neg':'pos')+'">'+esc(fmtC(v,c))+'</div><div class="d">'+S.accounts.filter(a=>(a.currency||cur)===c).length+' account(s)</div></div>').join('')+'</div>':'')+
   (S.banks.length||loose.length?'<div class="cards banks">'+S.banks.map(b=>bankCard(b,S.accounts.filter(a=>a.bankId===b.id))).join('')+(loose.length?bankCard({name:'Other accounts',city:'',country:''},loose):'')+'</div>':'<div class="panel empty">No banks yet. Add your bank, where it is, then an account for each currency you hold there.</div>');
 }
 function render(){
