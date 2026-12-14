@@ -398,7 +398,7 @@ function flow(svg,list){
   chart(svg,()=>{
     const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
     const data=byMonth(list),small=W<520;
-    const max=Math.max(1,...data.map(d=>Math.max(d.i,d.o)));
+    const max=Math.max(100,...data.map(d=>Math.max(d.i,d.o)));
     const step=Math.pow(10,Math.floor(Math.log10(max/4)));const tick=[1,2,2.5,5,10].map(x=>x*step).find(x=>max/x<=5)||step*10;const top=Math.ceil(max/tick)*tick;
     const L=small?46:62,R=10,T=14,B=28,pw=W-L-R,ph=H-T-B,cw=pw/12,bw=Math.min(18,cw*.32);
     const y=v=>T+ph-(v/top)*ph;
@@ -472,7 +472,7 @@ async function onLockSubmit(f){
 
 /* ---------- views ---------- */
 const view={tab:'overview',biz:'',com:'',q:'',ty:'',sc:'*',mo:''};
-const demoNote=()=>demo?'<p class="note">Showing sample data so you can see how it works. Add your first transaction, business or contact and the samples disappear.</p>':'';
+const demoNote=()=>'';
 const nameOf=(k,id)=>{const o=D()[k].find(x=>x.id===id);return o?o.name:''};
 function txTable(list,showBook){
   if(!list.length)return '<p class="empty">No transactions here yet.</p>';
@@ -489,7 +489,7 @@ const legend='<div class="legend"><span><b style="background:#3ee6a8"></b>Money 
 function vOverview(){
   const d=D(),p=d.tx.filter(t=>!t.scope),first=(prof().fullName||'').split(' ')[0];
   const yr=byMonth(p),best=yr.reduce((a,b)=>(b.i-b.o)>(a.i-a.o)?b:a,yr[0]);
-  return '<h1>'+(p.length?(first?esc(first)+', you':'You')+' kept '+esc(fmt(yr.reduce((a,x)=>a+x.i-x.o,0)))+' in the last 12 months':'Your money, flowing')+'</h1><p class="sub">Personal books. '+(p.length?'Best month: '+mLabel(best.k)+', '+esc(fmt(best.i-best.o))+' kept.':'Log a salary to get started.')+'</p>'+
+  return '<h1>'+(p.length?(first?esc(first)+', you':'You')+' kept '+esc(fmt(yr.reduce((a,x)=>a+x.i-x.o,0)))+' in the last 12 months':'Your money, flowing')+'</h1><p class="sub">Personal books. '+(p.length?'Best month: '+mLabel(best.k)+', '+esc(fmt(best.i-best.o))+' kept.':'Nothing logged yet. Start by logging your salary, or fill in your profile.')+'</p>'+
   '<div class="bar2"><button class="p" data-new="salary">+ Log salary</button><button data-new="in">+ Income</button><button data-new="out">+ Expense</button></div>'+
   kpis(p,'Personal balance')+'<div class="grid2"><div class="panel"><h2>Cash flow, 12 months</h2>'+legend+'<div class="fig"><svg id="ch"></svg></div></div><div class="panel">'+cats(p,true)+'</div></div>'+
   '<div class="grid2"><div class="panel"><h2>Recent activity</h2>'+txTable(d.tx.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).slice(0,8),true)+'</div><div class="panel"><h2>Your businesses</h2>'+(d.biz.length?d.biz.map(b=>{const l=d.tx.filter(t=>t.scope===b.id),n=sum(l,'in')-sum(l,'out');return '<div class="person card" data-biz="'+esc(b.id)+'" tabindex="0"><div class="av" style="background:'+colorFor(b.name)+'">'+esc(initials(b.name))+'</div><div><b>'+esc(b.name)+'</b><div class="m">'+esc(b.industry||'Business')+'</div></div><span class="num '+(n>=0?'pos':'neg')+'">'+esc(fmt(n))+'</span></div>'}).join(''):'<p class="empty">No businesses yet.</p>')+'<button style="margin-top:12px" data-newbiz>+ Create a business</button></div></div>'+demoNote();
@@ -549,7 +549,7 @@ function render(){
   const app=$('#app');
   if(!inApp){if(lastLock!==phase){lastLock=phase;app.innerHTML=vLock();const i=app.querySelector('input');if(i&&phase!=='load')i.focus()}return}
   lastLock='';
-  demo=MAIN.every(k=>!S[k].length);
+  demo=false;
   const a=document.activeElement,fid=a&&a.id==='q'?a.selectionStart:null;
   document.querySelectorAll('#nav a').forEach(x=>x.classList.toggle('on',x.getAttribute('href')==='#'+view.tab));
   app.innerHTML=view.tab==='money'?vMoney():view.tab==='businesses'?vBiz():view.tab==='contacts'?vContacts():view.tab==='profile'?vProfile():vOverview();
