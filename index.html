@@ -107,6 +107,18 @@ tr:hover td{background:rgba(255,255,255,.025)}
 .item .t{display:flex;justify-content:space-between;gap:10px;align-items:center}
 .item .bar{margin:8px 0 4px}
 .back{margin-bottom:6px}
+.tlist{display:grid;gap:8px}
+.titem{display:flex;gap:14px;align-items:center;text-align:left;padding:10px 14px;min-height:60px}
+.titem:hover{border-color:var(--in)}
+.titem b{display:block;font-size:16px}
+.titem .m{display:block;font-weight:400}
+.ti,.av.ty{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;flex:none;background:rgba(62,230,168,.12);color:var(--in)}
+.ti svg,.av.ty svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.av.ty{position:relative;overflow:visible}
+.av.ty b{position:absolute;right:-6px;bottom:-6px;min-width:20px;height:20px;padding:0 4px;border-radius:10px;background:#0e1c17;border:1px solid var(--line);color:var(--ink);font:700 11px/18px Inter,sans-serif;text-align:center}
+.addacc{display:flex;align-items:center;gap:10px;width:100%;margin-top:10px;border-style:dashed;justify-content:center;color:var(--mute)}
+.addacc:hover{color:var(--ink);border-color:var(--in)}
+.plus{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--in);color:#05261a;font:700 18px/1 Inter,sans-serif}
 .flag{width:24px;height:17px;border-radius:3px;flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.25);vertical-align:-3px;margin-right:8px}
 .flag.none{box-shadow:none;font-size:16px;display:inline-block;width:auto;height:auto;vertical-align:0}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
@@ -464,13 +476,13 @@ const bizOpts=()=>[['','Personal'],...D().biz.map(b=>[b.id,b.name])];
 const conOpts=()=>[['','No contact'],...D().contacts.map(c=>[c.id,c.name])];
 const comOpts=()=>[['','No company'],...D().companies.map(c=>[c.id,c.name])];
 const bankName=id=>(S.banks.find(b=>b.id===id)||{}).name||'';
-const accLabel=a=>a.name+' · '+curSym(a.currency||cur)+' '+(a.currency||cur)+(bankName(a.bankId)?' · '+bankName(a.bankId):'');
+const accLabel=a=>a.name+(isCard(a)?' ('+normType(a.type).toLowerCase()+')':'')+' · '+curSym(a.currency||cur)+' '+(a.currency||cur)+(bankName(a.bankId)?' · '+bankName(a.bankId):'');
 const accOpts=()=>[['','Cash: paid by hand (no bank account)'],...S.accounts.map(a=>[a.id,accLabel(a)]),['__new','+ Add a new bank account…']];
 function quickAcc(done,cancel){
   form('New bank account',[{k:'bankId',l:'Bank',t:'select',o:()=>[...S.banks.map(b=>[b.id,b.name+(b.country?' ('+b.country+')':'')]),['__newbank','+ A new bank']]},
     {k:'pick',t:'bankpick',when:['bankId','__newbank']},{k:'city',l:'City',when:['bankId','__newbank']},
-    {k:'name',l:'Account nickname',req:1},{k:'currency',l:'Currency held',t:'select',o:()=>curOpts()},{k:'type',l:'Type',t:'select',o:()=>['Current / checking','Savings','Deposit','Credit card','Investment','Other'].map(x=>[x,x])},{k:'opening',l:'Balance today',t:'number'}],
-    {bankId:S.banks.length?S.banks[0].id:'__newbank',name:'Current account',currency:cur,type:'Current / checking'},
+    {k:'name',l:'Account nickname',req:1},{k:'currency',l:'Currency held',t:'select',o:()=>curOpts()},{k:'type',l:'Type',t:'select',o:()=>['Current account','Savings','Other'].map(x=>[x,x])},{k:'opening',l:'Balance today',t:'number'}],
+    {bankId:S.banks.length?S.banks[0].id:'__newbank',name:'Current account',currency:cur,type:'Current account'},
     o=>{let bid=o.bankId;
       if(bid==='__newbank'){const b={id:uid(),name:o.bankName,country:o.country,countryCode:o.countryCode||'',city:o.city||'',branch:'',notes:''};put('banks',b);bid=b.id}
       const a={id:uid(),name:o.name,bankId:bid,currency:o.currency,type:o.type,last4:'',opening:+o.opening||0};put('accounts',a);
@@ -505,7 +517,45 @@ function logSal(x,month){
 function pickSal(){
   const ss=S.salaries;if(!ss.length)return salForm();if(ss.length===1)return logSal(ss[0]);
   form('Which salary?',[{k:'sid',l:'Salary',t:'select',o:()=>ss.map(x=>[x.id,x.name])}],{},o=>{logSal(ss.find(x=>x.id===o.sid));return false})}
-function accForm(a,bankId){form(a?'Edit account':'Add an account',[{k:'name',l:'Account nickname',req:1},{k:'bankId',l:'Bank',t:'select',o:bankOpts},{k:'currency',l:'Currency held',t:'select',o:()=>curOpts()},{k:'type',l:'Type',t:'select',o:()=>['Current / checking','Savings','Deposit','Credit card','Cash','Investment','Other'].map(x=>[x,x])},{k:'last4',l:'Last 4 digits of account or card (optional)'},{k:'opening',l:'Balance today',t:'number'}],a||{bankId:bankId||'',currency:cur},o=>{o.last4=String(o.last4||'').replace(/\D/g,'').slice(-4);put('accounts',o)},a?()=>del('accounts',a.id):null)}
+const ICON={
+  cur:'<svg viewBox="0 0 24 24"><path d="M3 9 12 4l9 5M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/></svg>',
+  sav:'<svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="2.5"/><path d="M5 6v4c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6M5 10v4c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-4M5 14v4c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-4"/></svg>',
+  dep:'<svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.5"/></svg>',
+  card:'<svg viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 9.5h19M6 15h4"/></svg>',
+  inv:'<svg viewBox="0 0 24 24"><path d="M3 20h18M5 16l5-5 3 3 6-7M15 7h4v4"/></svg>',
+  oth:'<svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>'};
+const normType=t=>t==='Current / checking'||!t?'Current account':t;
+const isCard=a=>/card/i.test(a.type||'');
+const typeIcon=t=>ICON[{'Current account':'cur',Savings:'sav',Deposit:'dep','Debit card':'card','Credit card':'card',Investment:'inv'}[normType(t)]||'oth'];
+function chooser(title,sub,items,pick,back){
+  const f=$('#fm');f.onsubmit=e=>e.preventDefault();f.onchange=null;
+  f.innerHTML='<h2>'+esc(title)+'</h2>'+(sub?'<p class="m" style="margin:-6px 0 12px">'+esc(sub)+'</p>':'')+'<div class="tlist">'+items.map(([n,d,ic])=>'<button type="button" class="titem" data-t="'+esc(n)+'"><span class="ti">'+ic+'</span><span><b>'+esc(n)+'</b><span class="m">'+esc(d)+'</span></span></button>').join('')+'</div><div class="bar2" style="margin:14px 0 0"><span style="flex:1"></span>'+(back?'<button type="button" id="cback">Back</button>':'')+'<button type="button" id="fcan">Cancel</button></div>';
+  $('#ov').classList.add('on');f.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>pick(b.dataset.t));
+  $('#fcan').onclick=()=>$('#ov').classList.remove('on');if(back)$('#cback').onclick=back;f.querySelector('[data-t]').focus();
+}
+function addAccount(bankId){
+  chooser('Add an account'+(bankName(bankId)?' at '+bankName(bankId):''),'What are you adding?',[['Current account','Everyday account for salary and payments',ICON.cur],['Savings','Money put aside, earning interest',ICON.sav],['Deposit','A fixed amount locked until a date',ICON.dep],['Card','A debit or credit card',ICON.card],['Investment','Stocks, funds or pension',ICON.inv],['Other','Anything else',ICON.oth]],
+    t=>t==='Card'?chooser('Which kind of card?','',[['Debit card','Pays straight from one of your accounts',ICON.card],['Credit card','Has a limit; you pay the bill later',ICON.card]],t2=>accForm(null,bankId,t2),()=>addAccount(bankId)):accForm(null,bankId,t));
+}
+function accForm(a,bankId,type){
+  const t=a?normType(a.type):type,bid=a?a.bankId:bankId,F=[{k:'name',l:'Nickname',req:1}];
+  if(t==='Debit card')F.push({k:'linkedId',l:'Takes money from',t:'select',o:()=>{const l=S.accounts.filter(x=>x.bankId===bid&&!isCard(x)&&normType(x.type)==='Current account');return l.length?[['','Choose an account'],...l.map(x=>[x.id,accLabel(x)])]:[['','Add a current account at this bank first']]}});
+  else F.push({k:'currency',l:'Currency',t:'select',o:curOpts});
+  if(/card/i.test(t))F.push({k:'last4',l:'Last 4 digits of the card'});
+  else if(t==='Current account'||t==='Savings')F.push({k:'last4',l:'Last 4 digits of the account number (optional)'});
+  if(t==='Credit card')F.push({k:'limit',l:'Credit limit',t:'number'},{k:'billDay',l:'Bill day (day of the month)',t:'number'},{k:'opening',l:'Amount you owe today',t:'number'});
+  if(t==='Savings'||t==='Deposit')F.push({k:'rate',l:'Interest rate (% a year)',t:'number'});
+  if(t==='Deposit')F.push({k:'opening',l:'Amount deposited',t:'number'},{k:'start',l:'Start date',t:'date'},{k:'maturity',l:'Matures on',t:'date'});
+  else if(t==='Investment')F.push({k:'opening',l:'Value today',t:'number'});
+  else if(!/card/i.test(t))F.push({k:'opening',l:'Balance today',t:'number'});
+  if(a)F.push({k:'bankId',l:'Bank',t:'select',o:bankOpts});
+  const names={'Current account':'Current account',Savings:'Savings',Deposit:'Deposit','Debit card':'Debit card','Credit card':'Credit card',Investment:'Investments',Other:''};
+  form(a?'Edit '+t.toLowerCase():'New '+t.toLowerCase()+(bankName(bid)?' at '+bankName(bid):''),F,a?Object.assign({},a,{type:t}):{bankId:bid||'',type:t,name:names[t]||'',currency:cur},o=>{
+    o.type=t;o.last4=String(o.last4||'').replace(/\D/g,'').slice(-4);if(!a)o.bankId=bid||'';
+    if(t==='Debit card'){const l=S.accounts.find(x=>x.id===o.linkedId);if(!l)return S.accounts.some(x=>x.bankId===bid&&normType(x.type)==='Current account')?'Choose the account this card takes money from.':'A debit card needs a current account at this bank. Add the current account first, then the card.';o.currency=l.currency||cur}
+    if(o.billDay&&!(o.billDay>=1&&o.billDay<=31))return 'Bill day must be from 1 to 31.';
+    put('accounts',o)},a?()=>del('accounts',a.id):null,a?null:()=>addAccount(bid));
+}
 function bankForm(b){form(b?'Edit bank':'Add a bank',[{k:'pick',t:'bankpick'},{k:'city',l:'City'},{k:'branch',l:'Branch or address'},{k:'logo',l:'Logo (optional): upload the bank\'s logo to show it instead of the badge',t:'photo'},{k:'notes',l:'Notes',t:'area'}],b?Object.assign({},b,{bankName:b.name}):{},o=>{o.name=o.bankName;delete o.bankName;delete o.pick;put('banks',o)},b?()=>{if(S.accounts.some(a=>a.bankId===b.id))return toast('Move or delete this bank\'s accounts first.');del('banks',b.id)}:null)}
 function goalForm(g){form(g?'Edit goal':'New savings goal',[{k:'name',l:'Goal',req:1},{k:'target',l:'Target amount ('+cur+')',t:'number',req:1},{k:'saved',l:'Saved so far ('+cur+')',t:'number'},{k:'deadline',l:'Target date',t:'date'}],g||{},o=>{put('goals',o)},g?()=>del('goals',g.id):null)}
 function budForm(b){form(b?'Edit budget':'New monthly budget',[{k:'category',l:'Category',t:'select',o:()=>CATS_OUT.map(x=>[x,x])},{k:'limit',l:'Monthly limit ('+cur+')',t:'number',req:1}],b||{},o=>{if(!b&&S.budgets.some(x=>x.category===o.category))return 'You already have a budget for '+o.category+'. Edit that one instead.';put('budgets',o)},b?()=>del('budgets',b.id):null)}
@@ -524,7 +574,7 @@ const curList=l=>{const m={};l.forEach(t=>{const c=txCur(t);m[c]=(m[c]||0)+(+t.a
 function inCur(l){const cs=curList(l);if(!cs.includes(view.oc))view.oc=cs[0]||cur;shown=view.oc;return{cs,l:l.filter(t=>txCur(t)===view.oc)}}
 const curChips=cs=>cs.length>1?'<div class="chips"><span class="m" style="align-self:center">Show amounts in:</span>'+cs.map(c=>'<button class="chip'+(c===view.oc?' on':'')+'" data-oc="'+esc(c)+'">'+esc(curLabel(c))+'</button>').join('')+'</div><p class="note" style="margin:-4px 0 12px">Each currency is totalled on its own. Nothing is converted between currencies.</p>':'';
 const perCur=l=>curList(l).map(c=>{const x=l.filter(t=>txCur(t)===c);return fmtC(sum(x,'in'),c)+' in, '+fmtC(sum(x,'out'),c)+' out'}).join('; ');
-const accBal=a=>{const l=S.tx.filter(t=>t.accountId===a.id);return (+a.opening||0)+sum(l,'in')-sum(l,'out')};
+const accBal=a=>{if(normType(a.type)==='Debit card')return 0;const cards=S.accounts.filter(c=>c.linkedId===a.id&&normType(c.type)==='Debit card').map(c=>c.id),l=S.tx.filter(t=>t.accountId===a.id||cards.includes(t.accountId));return (normType(a.type)==='Credit card'?-(+a.opening||0):(+a.opening||0))+sum(l,'in')-sum(l,'out')};
 
 /* ---------- charts ---------- */
 function chart(svg,fn){if(!svg)return;svg._d=fn;if(!svg._ro){svg._ro=new ResizeObserver(()=>svg._d());svg._ro.observe(svg)}fn()}
@@ -677,15 +727,22 @@ function vProfile(){
    '<div class="panel"><div class="head"><h2>Monthly budgets</h2><button class="s" data-newbud>+ Add</button></div>'+(S.budgets.length?S.budgets.slice().sort((a,b)=>a.category.localeCompare(b.category)).map(budRow).join(''):'<p class="empty">Set a monthly limit for a category to see how much is left.</p>')+'</div>'+
   '</div></div>';
 }
-function holdings(accs){const h={};accs.forEach(a=>{const c=a.currency||cur;h[c]=(h[c]||0)+accBal(a)});return Object.entries(h).sort((a,b)=>b[1]-a[1])}
+function holdings(accs){const h={};accs.filter(a=>normType(a.type)!=='Debit card').forEach(a=>{const c=a.currency||cur;h[c]=(h[c]||0)+accBal(a)});return Object.entries(h).sort((a,b)=>b[1]-a[1])}
 function vBanks(){
-  const accRow=a=>{const sal=S.salaries.filter(x=>x.accountId===a.id).map(x=>x.name);const bal=accBal(a);
-    return '<div class="person"><div class="av" style="border-radius:12px;background:'+colorFor(a.currency||cur)+';font-size:18px">'+esc(curSym(a.currency||cur))+'</div><div><b>'+esc(a.name)+'</b> <span class="tag">'+esc(a.type||'Account')+'</span><div class="m">'+(a.last4?'•••• '+esc(a.last4):'')+(sal.length?(a.last4?' · ':'')+'<span class="pos">Salary lands here: '+sal.map(esc).join(', ')+'</span>':'')+'</div></div><div style="text-align:right"><div class="num '+(bal<0?'neg':'')+'">'+esc(fmtC(bal,a.currency||cur))+'</div><button class="s link" data-editacc="'+esc(a.id)+'">Edit</button></div></div>'};
+  const accRow=a=>{const sal=S.salaries.filter(x=>x.accountId===a.id).map(x=>x.name),t=normType(a.type),c=a.currency||cur,bal=accBal(a),ln=S.accounts.find(x=>x.id===a.linkedId);
+    const bits=[a.last4?'•••• '+esc(a.last4):''];
+    if(t==='Savings'&&+a.rate)bits.push(esc(+a.rate)+'% a year');
+    if(t==='Deposit'){if(+a.rate)bits.push(esc(+a.rate)+'% a year');if(a.maturity)bits.push((a.maturity<today()?'matured ':'matures ')+fDate(a.maturity))}
+    if(t==='Debit card')bits.push(ln?'Takes money from '+esc(ln.name):'Not linked to an account');
+    if(t==='Credit card'){if(+a.limit)bits.push('limit '+esc(fmtC(+a.limit,c)));if(+a.billDay)bits.push('bill on day '+(+a.billDay))}
+    if(sal.length)bits.push('<span class="pos">Salary lands here: '+sal.map(esc).join(', ')+'</span>');
+    const right=t==='Debit card'?'<div class="m">'+(ln?esc(fmtC(accBal(ln),ln.currency||cur))+' available':'')+'</div>':t==='Credit card'?'<div class="num '+(bal<0?'neg':'')+'">'+(bal<0?esc(fmtC(-bal,c))+' owed':esc(fmtC(bal,c)))+'</div>'+(+a.limit?'<div class="m">'+esc(fmtC(Math.max(0,+a.limit+Math.min(0,bal)),c))+' left</div>':''):'<div class="num '+(bal<0?'neg':'')+'">'+esc(fmtC(bal,c))+'</div>';
+    return '<div class="person"><div class="av ty" title="'+esc(t)+'">'+typeIcon(t)+'<b>'+esc(curSym(c))+'</b></div><div><b>'+esc(a.name)+'</b> <span class="tag">'+esc(t)+'</span><div class="m">'+bits.filter(Boolean).join(' · ')+'</div></div><div style="text-align:right">'+right+'<button class="s link" data-editacc="'+esc(a.id)+'">Edit</button></div></div>'};
   const bankCard=(b,accs)=>{const h=holdings(accs);
     return '<div class="panel bank"><div class="t"><div class="bh">'+(b.id?bankBadge(b,true):'')+'<div><div class="n">'+esc(b.name)+'</div><div class="m loc">'+(b.country?flagOf(ccOf(b)):'')+esc([b.branch,b.city,b.country].filter(Boolean).join(', ')||'Location not set')+'</div></div></div>'+(b.id?'<button class="s" data-editbank="'+esc(b.id)+'">Edit</button>':'')+'</div>'+
     (h.length?'<div class="hold">'+h.map(([c,v])=>'<div><span>'+esc(curSym(c)+' '+c)+'</span><b class="'+(v<0?'neg':'')+'">'+esc(fmtC(v,c))+'</b></div>').join('')+'</div>':'')+
     (accs.length?accs.map(accRow).join(''):'<p class="empty">No accounts yet. Add one for each currency you hold here.</p>')+
-    (b.id?'<button style="margin-top:10px" data-newacc="'+esc(b.id)+'">+ Account at '+esc(b.name)+'</button>':'')+(b.notes?'<p class="note">'+esc(b.notes)+'</p>':'')+'</div>'};
+    (b.id?'<button class="addacc" data-newacc="'+esc(b.id)+'"><span class="plus">+</span>Add account</button>':'')+(b.notes?'<p class="note">'+esc(b.notes)+'</p>':'')+'</div>'};
   const loose=S.accounts.filter(a=>!S.banks.some(b=>b.id===a.bankId)),all=holdings(S.accounts);
   return '<h1>Banks</h1><p class="sub">Where your money is kept, and in which currencies. Balances are the balance you entered plus everything logged to the account since.</p>'+
   '<div class="bar2"><button class="p" data-newbank>+ Add a bank</button></div>'+
@@ -731,7 +788,7 @@ $('#app').addEventListener('click',e=>{
   else if(x=g('data-com')){view.com=x.dataset.com;render()}
   else if(x=g('data-oc')){view.oc=x.dataset.oc;render()}
   else if(x=g('data-pf')){const w=x.dataset.pf;w==='personal'?personalForm():w==='pw'?pwForm():lock()}
-  else if(x=g('data-newacc'))accForm(null,x.dataset.newacc);
+  else if(x=g('data-newacc'))addAccount(x.dataset.newacc);
   else if(g('data-newbank'))bankForm();
   else if(x=g('data-editbank'))bankForm(S.banks.find(y=>y.id===x.dataset.editbank));
   else if(x=g('data-editacc'))accForm(S.accounts.find(y=>y.id===x.dataset.editacc));
