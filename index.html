@@ -107,6 +107,11 @@ tr:hover td{background:rgba(255,255,255,.025)}
 .item .t{display:flex;justify-content:space-between;gap:10px;align-items:center}
 .item .bar{margin:8px 0 4px}
 .back{margin-bottom:6px}
+.hint{margin:-6px 0 12px;color:#ffd27a}
+.hint:empty{display:none}
+.confirm{margin:-4px 0 14px;padding:12px;border:1px solid rgba(255,210,122,.45);background:rgba(255,210,122,.08);border-radius:12px}
+.cash{color:#ffd27a}
+.f[hidden]{display:none}
 .cards.banks{grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));align-items:start}
 .bank .t{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;margin-bottom:6px}
 .bank .n{font:700 20px 'Space Grotesk',sans-serif}
@@ -344,7 +349,7 @@ function salCard(s){
   const cur=ym(today()),prev=monthsBack(2)[0],st=salStatus(s,cur);
   const missPrev=prev>=(s.since||cur)&&!gotFor(s,prev);
   const hist=monthsBack(6).map(k=>{const g=gotFor(s,k),before=k<(s.since||cur);return '<span class="hm'+(g?' ok':before?' off':'')+'" title="'+esc(mName(k)+': '+(g?fmtC(+g.amount||0,salCur(s)):before?'before setup':'not logged'))+'"><b>'+mLabel(k)+'</b></span>'}).join('');
-  return '<div class="panel sal"><div class="t"><div><div class="n">'+esc(s.name)+'</div><div class="m">'+esc(fmtC(+s.amount||0,salCur(s)))+' expected on day '+(Math.round(+s.payDay)||1)+' each month'+(s.employer?' · '+esc(s.employer):'')+'</div><div class="m">'+(S.accounts.find(a=>a.id===s.accountId)?'Lands in '+esc(accLabel(S.accounts.find(a=>a.id===s.accountId))):'No default account set')+'</div></div><button class="s" data-editsal="'+esc(s.id)+'">Edit</button></div>'+
+  return '<div class="panel sal"><div class="t"><div><div class="n">'+esc(s.name)+'</div><div class="m">'+esc(fmtC(+s.amount||0,salCur(s)))+' expected on day '+(Math.round(+s.payDay)||1)+' each month'+(s.employer?' · '+esc(s.employer):'')+'</div><div class="m">'+(S.accounts.find(a=>a.id===s.accountId)?'Lands in '+esc(accLabel(S.accounts.find(a=>a.id===s.accountId))):'<span class="cash">Paid by hand (cash), not into a bank account.</span> <button class="s link" data-editsal="'+esc(s.id)+'">Link a bank account</button>')+'</div></div><button class="s" data-editsal="'+esc(s.id)+'">Edit</button></div>'+
   '<div class="stat '+st.cls+'">'+esc(st.txt)+'</div>'+
   (missPrev?'<div class="stat neg">'+esc(mName(prev))+' is not logged yet</div>':'')+
   '<div class="hist">'+hist+'</div>'+
@@ -356,7 +361,7 @@ function salStrip(){
 }
 
 /* ---------- forms ---------- */
-function form(title,fields,vals,onSave,onDelete){
+function form(title,fields,vals,onSave,onDelete,back){
   const f=$('#fm');
   f.innerHTML='<h2>'+esc(title)+'</h2>'+fields.map(x=>{
     const v=vals[x.k]??x.def??'';
@@ -366,24 +371,35 @@ function form(title,fields,vals,onSave,onDelete){
     if(x.t==='select')el='<select id="f-'+x.k+'" name="'+x.k+'">'+x.o().map(([a,b])=>'<option value="'+esc(a)+'"'+(String(v)===String(a)?' selected':'')+'>'+esc(b)+'</option>').join('')+'</select>';
     else if(x.t==='area')el='<textarea id="f-'+x.k+'" name="'+x.k+'" rows="3">'+esc(v)+'</textarea>';
     else el='<input id="f-'+x.k+'" name="'+x.k+'" type="'+(x.t||'text')+'"'+(x.t==='number'?' step="0.01" min="0" inputmode="decimal"':'')+(x.ac?' autocomplete="'+x.ac+'"':'')+' value="'+esc(x.t==='password'?'':v)+'">';
-    return '<label class="f"><span>'+esc(x.l)+(x.req?' *':'')+'</span>'+el+'</label>';
+    const extra=x.t==='select'&&x.o().some(([a])=>a==='__new')?'<div class="hint m" id="h-'+x.k+'"></div><div class="confirm" id="cf-'+x.k+'" hidden><b>Are you sure you want to create a bank account?</b><div class="bar2" style="margin:8px 0 0"><button type="button" class="p s" data-yes="'+x.k+'">Yes, create one</button><button type="button" class="s" data-no="'+x.k+'">No</button></div></div>':'';
+    return '<label class="f"><span>'+esc(x.l)+(x.req?' *':'')+'</span>'+el+'</label>'+extra;
   }).join('')+'<p class="err" id="ferr"></p><div class="bar2" style="margin:6px 0 0">'+(onDelete?'<button type="button" class="o" id="fdel">Delete</button>':'')+'<span style="flex:1"></span><button type="button" id="fcan">Cancel</button><button class="p" id="fsave">Save</button></div>';
   $('#ov').classList.add('on');
   const first=f.querySelector('input:not([type=radio]):not([type=file]):not([type=hidden]),select');if(first)first.focus();
   const close=()=>$('#ov').classList.remove('on');
-  $('#fcan').onclick=close;
+  $('#fcan').onclick=()=>back?back():close();
   if(onDelete)$('#fdel').onclick=()=>{close();onDelete()};
   const sync=()=>{const ty=f.querySelector('input[name=type]:checked');const c=f.querySelector('#f-category');if(ty&&c){const list=ty.value==='in'?CATS_IN:CATS_OUT;const keep=c.value;c.innerHTML=list.map(x=>'<option'+(x===keep?' selected':'')+'>'+x+'</option>').join('')}};
   f.querySelectorAll('input[name=type]').forEach(r=>r.onchange=sync);sync();
   const pf=f.querySelector('#f-photo-file');
   if(pf)pf.onchange=()=>{const file=pf.files[0];if(!file)return;const url=URL.createObjectURL(file),img=new Image();img.onload=()=>{const c=document.createElement('canvas'),z=192;c.width=c.height=z;const s=Math.min(img.width,img.height);c.getContext('2d').drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,z,z);const d=c.toDataURL('image/jpeg',.82);URL.revokeObjectURL(url);f.elements.photo.value=d;const pv=$('#f-prev');pv.textContent='';const im=new Image();im.alt='';im.src=d;pv.appendChild(im)};img.onerror=()=>{$('#ferr').textContent='That file could not be read as a picture.'};img.src=url};
-  f.onsubmit=async e=>{e.preventDefault();const o=Object.assign({},vals);
+  const read=check=>{const o=Object.assign({},vals);
     for(const x of fields){
       if(x.t==='seg'){o[x.k]=(f.querySelector('input[name='+x.k+']:checked')||{}).value||x.def;continue}
-      let v=f.elements[x.k].value;if(x.t!=='password'&&x.t!=='photo')v=v.trim();
+      const el=f.elements[x.k],hid=el.closest('.f')&&el.closest('.f').hidden;
+      let v=el.value;if(x.t!=='password'&&x.t!=='photo')v=v.trim();
+      if(v==='__new')v='';
       if(x.t==='number')v=Math.round(parseFloat(v)*100)/100;
-      if(x.req&&(v===''||(x.t==='number'&&!(v>0)))){$('#ferr').textContent=x.l+' is required.';f.elements[x.k].focus();return}
+      if(check&&!hid&&x.req&&(v===''||(x.t==='number'&&!(v>0)))){$('#ferr').textContent=x.l+' is required.';el.focus();return null}
       o[x.k]=x.t==='number'?(v||0):v}
+    return o};
+  const vis=()=>fields.forEach(x=>{if(!x.when)return;const w=f.elements[x.k].closest('.f');if(w)w.hidden=f.elements[x.when[0]].value!==x.when[1]});
+  const hints=()=>f.querySelectorAll('.hint').forEach(h=>{const sel=f.elements[h.id.slice(2)];h.textContent=sel.value===''?'Cash: paid by hand, not into a bank account.':''});
+  f.querySelectorAll('select').forEach(sel=>{if(![...sel.options].some(o=>o.value==='__new'))return;let prev=sel.value;sel.addEventListener('change',()=>{const cf=$('#cf-'+sel.name);if(sel.value==='__new'){cf.hidden=false;cf.querySelector('[data-yes]').focus()}else{prev=sel.value;cf.hidden=true}hints()});
+    f.querySelector('[data-no="'+sel.name+'"]').onclick=()=>{sel.value=prev;$('#cf-'+sel.name).hidden=true;hints();sel.focus()};
+    f.querySelector('[data-yes="'+sel.name+'"]').onclick=()=>{const snap=read(false),k=sel.name,again=id=>form(title,fields,Object.assign({},snap,{[k]:id}),onSave,onDelete,back);quickAcc(id=>again(id),()=>again(prev))}});
+  f.onchange=vis;vis();hints();
+  f.onsubmit=async e=>{e.preventDefault();const o=read(true);if(!o)return;
     o.id=o.id||uid();
     const btn=$('#fsave');btn.disabled=true;
     let msg;try{msg=await onSave(o)}catch(err){msg='Something went wrong. Try again.'}
@@ -398,7 +414,17 @@ const conOpts=()=>[['','No contact'],...D().contacts.map(c=>[c.id,c.name])];
 const comOpts=()=>[['','No company'],...D().companies.map(c=>[c.id,c.name])];
 const bankName=id=>(S.banks.find(b=>b.id===id)||{}).name||'';
 const accLabel=a=>a.name+' · '+(a.currency||cur)+(bankName(a.bankId)?' · '+bankName(a.bankId):'');
-const accOpts=()=>[['','No account'],...S.accounts.map(a=>[a.id,accLabel(a)])];
+const accOpts=()=>[['','Cash: paid by hand (no bank account)'],...S.accounts.map(a=>[a.id,accLabel(a)]),['__new','+ Add a new bank account…']];
+function quickAcc(done,cancel){
+  form('New bank account',[{k:'bankId',l:'Bank',t:'select',o:()=>[...S.banks.map(b=>[b.id,b.name+(b.country?' ('+b.country+')':'')]),['__newbank','+ A new bank']]},
+    {k:'bankName',l:'New bank name',req:1,when:['bankId','__newbank']},{k:'country',l:'Country',req:1,when:['bankId','__newbank']},{k:'city',l:'City',when:['bankId','__newbank']},
+    {k:'name',l:'Account nickname',req:1},{k:'currency',l:'Currency held',t:'select',o:()=>CURS.map(x=>[x,x])},{k:'type',l:'Type',t:'select',o:()=>['Current / checking','Savings','Deposit','Credit card','Investment','Other'].map(x=>[x,x])},{k:'opening',l:'Balance today',t:'number'}],
+    {bankId:S.banks.length?S.banks[0].id:'__newbank',name:'Current account',currency:cur,type:'Current / checking'},
+    o=>{let bid=o.bankId;
+      if(bid==='__newbank'){const b={id:uid(),name:o.bankName,country:o.country,city:o.city||'',branch:'',notes:''};put('banks',b);bid=b.id}
+      const a={id:uid(),name:o.name,bankId:bid,currency:o.currency,type:o.type,last4:'',opening:+o.opening||0};put('accounts',a);
+      toast('Bank account created.');done(a.id);return false},null,cancel);
+}
 const bankOpts=()=>[['','No bank'],...S.banks.map(b=>[b.id,b.name])];
 function txForm(t,preset){
   const v=t||Object.assign({type:'out',date:today(),category:'',scope:''},preset);
@@ -417,12 +443,12 @@ function bizForm(b){form(b?'Edit business':'Create a business',[{k:'name',l:'Bus
 function conForm(c){form(c?'Edit contact':'New contact',[{k:'name',l:'Full name',req:1},{k:'role',l:'Role / title'},{k:'companyId',l:'Company',t:'select',o:comOpts},{k:'email',l:'Email',t:'email'},{k:'phone',l:'Phone',t:'tel'},{k:'notes',l:'Notes',t:'area'}],c||{},o=>{put('contacts',o)},c?()=>del('contacts',c.id):null)}
 function comForm(c){form(c?'Edit company':'New company',[{k:'name',l:'Company name',req:1},{k:'industry',l:'Industry'},{k:'website',l:'Website'},{k:'notes',l:'Notes',t:'area'}],c||{},o=>{put('companies',o)},c?()=>{view.com='';del('companies',c.id)}:null)}
 function personalForm(){form('Personal details',[{k:'photo',l:'Photo',t:'photo'},{k:'fullName',l:'Full name'},{k:'email',l:'Email',t:'email'},{k:'phone',l:'Phone',t:'tel'},{k:'address',l:'Address',t:'area'},{k:'birthday',l:'Date of birth',t:'date'}],prof(),o=>{o.id='me';put('profile',o)})}
-function salForm(x){form(x?'Edit salary':'Set up a salary',[{k:'name',l:'Name',req:1},{k:'employer',l:'Employer'},{k:'amount',l:'Expected amount each month (in the currency of the account it lands in)',t:'number',req:1},{k:'payDay',l:'Pay day (day of the month, 1 to 31)',t:'number',req:1},{k:'accountId',l:'Lands in (default account for logging it)',t:'select',o:accOpts},{k:'notes',l:'Notes',t:'area'}],x||{name:'My salary'},o=>{
+function salForm(x){form(x?'Edit salary':'Set up a salary',[{k:'name',l:'Name',req:1},{k:'employer',l:'Employer'},{k:'amount',l:'Expected amount each month (in the currency of the account it lands in)',t:'number',req:1},{k:'payDay',l:'Pay day (day of the month, 1 to 31)',t:'number',req:1},{k:'accountId',l:'Where it lands (default when you log it)',t:'select',o:accOpts},{k:'notes',l:'Notes',t:'area'}],x||{name:'My salary'},o=>{
   o.payDay=Math.round(o.payDay);if(!(o.payDay>=1&&o.payDay<=31))return 'Pay day must be a day of the month, from 1 to 31.';
   if(!o.since)o.since=ym(today());put('salaries',o)},x?()=>del('salaries',x.id):null)}
 function logSal(x,month){
   const m=month||openMonth(x),opts=monthsBack(6).reverse().map(k=>[k,mName(k)]);
-  form('Log '+x.name,[{k:'amount',l:'Amount you actually received ('+salCur(x)+')',t:'number',req:1},{k:'date',l:'Date received',t:'date',req:1},{k:'forMonth',l:'Salary for',t:'select',o:()=>opts},{k:'accountId',l:'Paid into account',t:'select',o:accOpts},{k:'note',l:'Note'}],
+  form('Log '+x.name,[{k:'amount',l:'Amount you actually received ('+salCur(x)+')',t:'number',req:1},{k:'date',l:'Date received',t:'date',req:1},{k:'forMonth',l:'Salary for',t:'select',o:()=>opts},{k:'accountId',l:'Where you received it',t:'select',o:accOpts},{k:'note',l:'Note'}],
   {type:'in',category:'Salary',scope:'',contactId:'',salaryId:x.id,amount:+x.amount||'',date:today(),forMonth:m,accountId:x.accountId||'',note:x.name},
   o=>{if(S.tx.some(t=>t.salaryId===x.id&&t.forMonth===o.forMonth))return 'You already logged '+x.name+' for '+mName(o.forMonth)+'. Edit that entry instead.';put('tx',o)})}
 function pickSal(){
