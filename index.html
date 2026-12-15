@@ -484,7 +484,47 @@ input[type=range]{width:100%;min-height:32px;padding:0;background:none;border:0;
 .secr{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:44px}
 .secr input[type=color]{width:44px;height:34px;padding:2px;border-radius:9px;cursor:pointer}
 .secr .link{min-height:36px;font-size:14px}
-.still *,.still *::before,.still *::after{animation:none!important;transition:none!important}.still .draw{stroke-dashoffset:0}
+.still *,.still *::before,.still *::after{animation:none!important;transition:none!important}
+/* ---------- the golden moment when a salary is logged ---------- */
+@property --ga{syntax:"<angle>";inherits:false;initial-value:0deg}
+#gtint{position:fixed;inset:0;z-index:15;pointer-events:none;background:linear-gradient(125deg,#ffcf5a,#f3a52c 45%,#ffe39a);mix-blend-mode:color;opacity:0;visibility:hidden;transition:opacity .7s ease,visibility 0s .7s}
+.gold #gtint{opacity:.5;visibility:visible;transition:opacity .7s ease}
+.lite.gold #gtint{opacity:.36}
+#gsweep{position:fixed;top:-20%;bottom:-20%;left:0;z-index:16;width:42vw;pointer-events:none;background:linear-gradient(90deg,transparent,rgba(255,236,180,.6) 50%,transparent);mix-blend-mode:soft-light;opacity:0;transform:translateX(-60vw) skewX(-18deg);will-change:transform}
+.gold #gsweep{animation:gsweep 1.6s .3s cubic-bezier(.45,0,.2,1) both}
+@keyframes gsweep{0%{transform:translateX(-60vw) skewX(-18deg);opacity:0}15%,85%{opacity:1}100%{transform:translateX(140vw) skewX(-18deg);opacity:0}}
+#goldc{position:fixed;inset:0;z-index:18;display:grid;place-items:center;pointer-events:none;padding:16px}
+.gcard{position:relative;pointer-events:auto;cursor:pointer;width:min(380px,100%);padding:28px 30px 22px;border-radius:24px;text-align:center;color:#fff4d8;
+  background:radial-gradient(120% 90% at 50% -10%,rgba(255,206,110,.24),transparent 60%),linear-gradient(180deg,#1e1708,#0c0903);
+  box-shadow:0 0 0 1px rgba(255,214,130,.26),0 24px 70px rgba(0,0,0,.55),0 0 90px rgba(255,186,70,.34);animation:gin .75s cubic-bezier(.16,1,.3,1) both}
+.gcard.out{animation:gout .55s cubic-bezier(.4,0,1,1) both}
+@keyframes gin{0%{opacity:0;transform:translateY(22px) scale(.9);filter:blur(8px)}100%{opacity:1;transform:none;filter:none}}
+@keyframes gout{to{opacity:0;transform:translateY(-16px) scale(.97);filter:blur(6px)}}
+.gcard::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;pointer-events:none;background:conic-gradient(from var(--ga),transparent 0 55%,#a86f12 65%,#ffe08a 76%,#fffaf0 80%,#ffc94a 86%,transparent 96%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude;animation:gspin 2.6s linear infinite}
+@keyframes gspin{to{--ga:360deg}}
+.gcoin{position:relative;width:70px;height:70px;margin:0 auto 14px;border-radius:50%;display:grid;place-items:center;
+  background:radial-gradient(circle at 34% 28%,#fff6cf 0,#ffd866 24%,#e9a92a 56%,#a8700f 82%,#7a4d06 100%);
+  box-shadow:inset 0 -4px 8px rgba(80,45,0,.45),inset 0 3px 4px rgba(255,255,255,.65),0 0 0 3px rgba(255,214,120,.22),0 0 38px rgba(255,190,70,.75);animation:gflip 1s .1s cubic-bezier(.2,.9,.25,1.15) both}
+.gcoin b{font:800 32px/1 'Space Grotesk',Inter,system-ui,sans-serif;color:#5e3b02;text-shadow:0 1px 0 rgba(255,240,190,.75),0 -1px 0 rgba(90,50,0,.35)}
+.gcoin b.sm{font-size:21px}
+.gcoin::after{content:"";position:absolute;inset:0;border-radius:50%;background:linear-gradient(115deg,transparent 32%,rgba(255,255,255,.8) 46%,transparent 60%);background-size:260% 100%;mix-blend-mode:overlay;animation:gglint 2.3s .6s ease-in-out infinite}
+.gcoin i{position:absolute;inset:-9px;border-radius:50%;border:1.5px solid rgba(255,210,110,.6);opacity:0;animation:gring 1.9s .25s ease-out infinite}
+@keyframes gflip{0%{transform:perspective(400px) rotateY(100deg) scale(.6);opacity:0}55%{opacity:1}70%{transform:perspective(400px) rotateY(-14deg) scale(1.06)}100%{transform:none}}
+@keyframes gglint{0%{background-position:150% 0}55%,100%{background-position:-60% 0}}
+@keyframes gring{0%{transform:scale(.85);opacity:.9}100%{transform:scale(1.75);opacity:0}}
+.gk{font-size:12px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;color:#f2d38a}
+.gamt{margin:6px 0 4px;font:700 clamp(34px,8vw,46px)/1.1 'Space Grotesk',Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.01em;white-space:nowrap;
+  background:linear-gradient(100deg,#d39a2a 0%,#ffe7a0 28%,#fffbf0 42%,#ffd65c 58%,#d39a2a 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
+  animation:gshine 2.4s .35s ease-in-out infinite;filter:drop-shadow(0 0 18px rgba(255,190,70,.35))}
+@keyframes gshine{0%{background-position:100% 0}100%{background-position:-150% 0}}
+.gsub{font-size:14px;color:#ddd0b2}
+.gx{margin-top:12px;display:inline-flex;gap:6px;align-items:center;padding:4px 11px;border-radius:99px;font-size:13px;font-weight:600;color:#ffe3a0;background:rgba(255,200,90,.12);box-shadow:inset 0 0 0 1px rgba(255,210,120,.3)}
+.gdust{position:absolute;left:50%;top:63px;width:0;height:0}
+.gdust b{position:absolute;left:-3px;top:-3px;width:var(--s);height:var(--s);border-radius:50%;background:radial-gradient(circle,#fff8dc,#ffd45c 45%,rgba(255,180,40,0) 70%);box-shadow:0 0 8px rgba(255,200,90,.9);opacity:0;animation:gdust var(--d) var(--l) cubic-bezier(.15,.7,.3,1) both}
+@keyframes gdust{0%{transform:translate(0,0) scale(.3);opacity:0}12%{opacity:1}100%{transform:translate(var(--x),var(--y)) scale(1);opacity:0}}
+.still .gdust,.still #gsweep{display:none}
+.still .draw{stroke-dashoffset:0}
 </style>
 </head>
 <body>
@@ -506,34 +546,49 @@ const cv=document.getElementById('gl');
 const gl=cv.getContext('webgl',{antialias:false,powerPreference:'high-performance'});
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let still=RM;
-let aurora=()=>{},auroraTheme=()=>{},auroraKick=()=>{};
+let aurora=()=>{},auroraTheme=()=>{},auroraKick=()=>{},auroraGold=()=>{};
 if(gl){
   const vs='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
-  const fs=`precision mediump float;uniform float t,m,k,w;uniform vec2 r;uniform vec3 b,c1,c2;
+  const fs=`#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform float t,m,k,w,gd,gt;uniform vec2 r,go;uniform vec3 b,c1,c2;
+  float hs(vec2 q){vec3 p3=fract(vec3(q.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
   void main(){vec2 p=gl_FragCoord.xy/r;float a=0.;
   for(int i=0;i<4;i++){float f=float(i);
-   float y=.62-f*.11+(.10+.04*k)*sin(p.x*2.6+t*.22+f*1.9)+.05*sin(p.x*6.3-t*.35+f*2.7);
+   float y=.62-f*.11+(.10+.04*k+.03*gd)*sin(p.x*2.6+t*.22+f*1.9)+.05*sin(p.x*6.3-t*.35+f*2.7);
    float d=abs(p.y-y);a+=.010/(d+.018)*(.55+.45*sin(p.x*3.5+t*.28+f*1.3));}
   vec3 c=mix(c1,c2,smoothstep(.1,.9,p.x+.15*sin(t*.1)));
   c=mix(c,vec3(1.,.42,.35),clamp(-m,0.,1.)*.7);
-  float s=clamp(a*(.16+.05*clamp(m,0.,1.)+.12*k)*w,0.,.3);
-  vec3 g=mix(b,c,s)+(c-b)*.03*(1.-p.y)*w;
+  vec3 au=mix(vec3(.96,.6,.12),vec3(1.,.88,.5),.5+.5*sin(p.x*4.2-t*.8+p.y*2.));
+  c=mix(c,au,gd);
+  float s=clamp(a*(.16+.05*clamp(m,0.,1.)+.12*k)*w*(1.+gd),0.,.3+.15*gd);
+  vec3 bb=mix(b,b*vec3(1.,.985,.9)+vec3(.045,.028,0.)*(1.-b.r),gd);
+  vec3 g=mix(bb,c,s)+(c-bb)*.03*(1.-p.y)*w;
+  if(gd>.002){vec2 q=(p-go)*vec2(r.x/r.y,1.);float d=length(q);
+    float ring=exp(-pow((d-gt*.75)/.05,2.))*exp(-gt*.9),bloom=exp(-d*d*2.6)*.24;
+    vec2 u=vec2(p.x*r.x/r.y,p.y-gt*.07)*16.,id=floor(u),lc=fract(u)-.5,o=(vec2(hs(id),hs(id+17.))-.5)*.6;
+    float sp=step(.6,hs(id+5.))*(.5+.5*sin(gt*7.+hs(id+9.)*40.))*exp(-dot(lc-o,lc-o)*160.)*smoothstep(0.,.35,gt)*exp(-d*.9);
+    g=mix(g,au,clamp((ring*.5+bloom+sp*.6)*gd,0.,1.));}
   gl_FragColor=vec4(g,1.);}`;
   const sh=(ty,src)=>{const x=gl.createShader(ty);gl.shaderSource(x,src);gl.compileShader(x);return x};
   const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);gl.useProgram(pr);
   const bf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,bf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
   const lp=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(lp);gl.vertexAttribPointer(lp,2,gl.FLOAT,false,0,0);
-  const U=n=>gl.getUniformLocation(pr,n),ut=U('t'),ur=U('r'),um=U('m'),uk=U('k'),uw=U('w'),ub=U('b'),uc1=U('c1'),uc2=U('c2');
+  const U=n=>gl.getUniformLocation(pr,n),ut=U('t'),ur=U('r'),um=U('m'),uk=U('k'),uw=U('w'),ub=U('b'),uc1=U('c1'),uc2=U('c2'),ugd=U('gd'),ugt=U('gt'),ugo=U('go'),gold={v:0,tgt:0,t0:0};
   const size=()=>{const q=.5;cv.width=Math.max(1,innerWidth*q|0);cv.height=Math.max(1,innerHeight*q|0);gl.viewport(0,0,cv.width,cv.height)};
   size();addEventListener('resize',()=>{size();if(still)auroraKick()});
   let mood=0,moodT=0,kick=0,run=false,first=true;
   const cur={b:[.027,.063,.051],c1:[.24,.9,.66],c2:[.6,.84,1],w:1},tgt={b:cur.b.slice(),c1:cur.c1.slice(),c2:cur.c2.slice(),w:1},t0=performance.now();
-  const glide=(a,z)=>a.map((v,i)=>v+(z[i]-v)*.07),snap=()=>{cur.b=tgt.b.slice();cur.c1=tgt.c1.slice();cur.c2=tgt.c2.slice();cur.w=tgt.w;mood=moodT;kick=0};
+  const glide=(a,z)=>a.map((v,i)=>v+(z[i]-v)*.07),snap=()=>{cur.b=tgt.b.slice();cur.c1=tgt.c1.slice();cur.c2=tgt.c2.slice();cur.w=tgt.w;mood=moodT;kick=0;gold.v=gold.tgt};
   const frame=()=>{mood+=(moodT-mood)*.035;kick*=.965;cur.b=glide(cur.b,tgt.b);cur.c1=glide(cur.c1,tgt.c1);cur.c2=glide(cur.c2,tgt.c2);cur.w+=(tgt.w-cur.w)*.07;
-    gl.uniform1f(um,mood);gl.uniform1f(uk,kick);gl.uniform1f(uw,cur.w);gl.uniform3fv(ub,cur.b);gl.uniform3fv(uc1,cur.c1);gl.uniform3fv(uc2,cur.c2);gl.uniform1f(ut,(performance.now()-t0)/1000+20);gl.uniform2f(ur,cv.width,cv.height);gl.drawArrays(gl.TRIANGLES,0,3);
+    gold.v+=(gold.tgt-gold.v)*(gold.tgt>gold.v?.09:.045);gl.uniform1f(ugd,gold.v);gl.uniform1f(ugt,(performance.now()-gold.t0)/1000);gl.uniform2f(ugo,.5,.5);gl.uniform1f(um,mood);gl.uniform1f(uk,kick);gl.uniform1f(uw,cur.w);gl.uniform3fv(ub,cur.b);gl.uniform3fv(uc1,cur.c1);gl.uniform3fv(uc2,cur.c2);gl.uniform1f(ut,(performance.now()-t0)/1000+20);gl.uniform2f(ur,cv.width,cv.height);gl.drawArrays(gl.TRIANGLES,0,3);
     if(!still)requestAnimationFrame(frame);else run=false};
   auroraKick=()=>{if(still){snap();frame()}else if(!run){run=true;requestAnimationFrame(frame)}};
   aurora=(v,p)=>{moodT=Math.max(-1,Math.min(1,+v||0));if(p)kick=1;if(still)auroraKick()};
+  auroraGold=on=>{gold.tgt=on?1:0;if(on)gold.t0=performance.now()-(still?9000:0);if(still)auroraKick()};
   auroraTheme=(bb,a1,a2,w)=>{const f=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);tgt.b=f(bb);tgt.c1=f(a1);tgt.c2=f(a2);tgt.w=w;if(first){first=false;snap()}if(still)auroraKick()};
   run=!still;frame();
 }
@@ -836,7 +891,7 @@ function txForm(t,preset){
     {k:'scope',l:'Book',t:'select',o:bizOpts},
     {k:'accountId',l:'Account',t:'select',o:accOpts},
     {k:'contactId',l:'Contact (who paid / who you paid)',t:'select',o:conOpts}
-  ],v,o=>{put('tx',stampCur(o))},t?()=>del('tx',t.id):null);
+  ],v,o=>{put('tx',stampCur(o));if(!t&&o.type==='in'&&o.category==='Salary')setTimeout(()=>goldMoment(o))},t?()=>del('tx',t.id):null);
 }
 function bizForm(b){form(b?'Edit business':'Create a business',[{k:'name',l:'Business name',req:1},{k:'industry',l:'Industry'},{k:'notes',l:'Notes',t:'area'}],b||{},o=>{put('biz',o);if(!b){view.biz=o.id;go('businesses')}},b?()=>{view.biz='';del('biz',b.id)}:null)}
 function conForm(c){form(c?'Edit contact':'New contact',[{k:'name',l:'Full name',req:1},{k:'role',l:'Role / title'},{k:'companyId',l:'Company',t:'select',o:comOpts},{k:'email',l:'Email',t:'email'},{k:'phone',l:'Phone',t:'tel'},{k:'notes',l:'Notes',t:'area'}],c||{},o=>{put('contacts',o)},c?()=>del('contacts',c.id):null)}
@@ -849,7 +904,7 @@ function logSal(x,month){
   const m=month||openMonth(x),opts=monthsBack(6).reverse().map(k=>[k,mName(k)]);
   form('Log '+x.name,[{k:'amount',l:'Amount you actually received ('+salCur(x)+')',t:'number',req:1},{k:'date',l:'Date received',t:'date',req:1},{k:'forMonth',l:'Salary for',t:'select',o:()=>opts},{k:'accountId',l:'Where you received it (starts on the default you chose for this salary)',t:'select',o:()=>accOpts().map(([v,t])=>[v,v===(x.accountId||'')?'★ '+t+' (default)':t])},{k:'note',l:'Note'}],
   {type:'in',category:'Salary',scope:'',contactId:'',salaryId:x.id,expected:+x.amount||0,amount:+x.amount||'',date:today(),forMonth:m,accountId:x.accountId||'',note:x.name},
-  o=>{if(S.tx.some(t=>t.salaryId===x.id&&t.forMonth===o.forMonth))return 'You already logged '+x.name+' for '+mName(o.forMonth)+'. Edit that entry instead.';if(!o.accountId)o.currency=salCur(x);put('tx',stampCur(o))})}
+  o=>{if(S.tx.some(t=>t.salaryId===x.id&&t.forMonth===o.forMonth))return 'You already logged '+x.name+' for '+mName(o.forMonth)+'. Edit that entry instead.';if(!o.accountId)o.currency=salCur(x);put('tx',stampCur(o));setTimeout(()=>goldMoment(o))})}
 function pickSal(){
   const ss=S.salaries;if(!ss.length)return go('salaries');if(ss.length===1)return logSal(ss[0]);
   form('Which salary?',[{k:'sid',l:'Salary',t:'select',o:()=>ss.map(x=>[x.id,x.name])}],{},o=>{logSal(ss.find(x=>x.id===o.sid));return false})}
@@ -1913,13 +1968,14 @@ function themeVars(tab){
   const pan=light?tFrom(Math.min(.995,L+.03),.006,h):tFrom(L+.055,.02,h),surf=light?tFrom(Math.min(1,L+.035),.005,h):tFrom(L+.045,.018,h),on=[bg,pan,surf];
   const base=light?{IN:'#12a06b',OUT:'#d6493a',NET:'#2f7fc4',WARN:'#b7791f'}:{IN:'#3ee6a8',OUT:'#ff6b5a',NET:'#9ad7ff',WARN:'#ffd27a'},o={};
   /* text colour on the colour itself (buttons): dark or white, whichever reads better; the colour shifts a little when neither reaches 4.5:1 */
-  const onAcc=tCr('#06140f',acc)>=tCr('#ffffff',acc)?'#06140f':'#ffffff';if(tCr(onAcc,acc)<4.5)acc=tFit(acc,[[onAcc,4.5]],onAcc==='#ffffff'?-1:1);
+  let onAcc=tCr('#06140f',acc)>=tCr('#ffffff',acc)?'#06140f':'#ffffff';if(tCr(onAcc,acc)<4.5)acc=tFit(acc,[[onAcc,4.5]],onAcc==='#ffffff'?-1:1);
   /* the brightest the background glow gets behind text: the glow is softened until text can be read on it, and text is checked against it too */
   let w=t.glow/60*(light?.7:1),glow;for(;;){const sp=Math.min(.3,.2*w)+.03*w;glow=[acc,base.NET].flatMap(c=>[c,tMix(c,'#ff6b59',.7)]).map(c=>tMix(bg,c,sp));if(w<.05||glow.every(c=>light?tLum(c)>=.45:tLum(c)<=.09))break;w*=.88}
   const ink=tFit(light?tFrom(.22,.02,h):tFrom(.96,.012,h),tNeed(on,7).concat(tNeed(glow,7)),dir),mute=tFit(tMix(ink,bg,.36),tNeed(on,4.8).concat(tNeed(glow,4.5)),dir),txt=c=>tFit(c,tNeed(on.concat(glow),4.5),dir);
   for(const k in base)o[k]=txt(base[k]);
+  if(thGold){acc=light?'#e2a62a':'#f5c451';onAcc='#1c1405'}
   return Object.assign(o,{bg,light,pan,surf,glow,ink,mute,acc,accInk:txt(acc),onAcc,accBd:tCr(acc,pan)<1.6?'color-mix(in srgb,'+ink+' 28%,transparent)':'transparent',alpha:Math.round(Math.max(.42,.95-t.glass*.0053)*100),w})}
-let THV=null;
+let THV=null,thGold=0;
 function applyTheme(tab){
   const v=themeVars(tab),r=document.documentElement,st=r.style,flip=!THV||THV.light!==v.light;
   const set={'--bg':v.bg,'--ink':v.ink,'--mute':v.mute,'--panel':'color-mix(in srgb,'+v.pan+' '+v.alpha+'%,transparent)','--surf':v.surf,'--halo':v.pan,'--ring':v.surf,
@@ -1970,6 +2026,24 @@ function thClick(e){const x=e.target.closest('button');if(!x)return;
   setMotion();thApply();const body=$('#th-body');if(body){const y=body.scrollTop;body.innerHTML=thBody();body.scrollTop=y}}
 /* phone payments the first importer saved as "გადახდა · date" get their proper name (they were phone top-ups) */
 function fixPhones(){const L=S.tx.filter(t=>t.src==='bog'&&t.category==='Utilities'&&/^გადახდა · \d{2}\/\d{2}\/\d{4}$/.test(t.note||''));if(L.length)putMany('tx',L.map(t=>Object.assign({},t,{note:'Phone payment',category:'Phone'})))}
+/* ---------- the golden moment: logging a salary turns Flowbook gold for a few seconds ---------- */
+const goldT=[];
+function goldMoment(o){
+  const t=S.tx.find(x=>x.id===o.id)||o,amt=+t.amount||0,c=txCur(t),sal=t.salaryId&&S.salaries.find(x=>x.id===t.salaryId);
+  goldT.forEach(clearTimeout);goldT.length=0;
+  let hold=$('#goldc');const root=document.documentElement;
+  if(!hold){hold=document.createElement('div');hold.id='goldc';hold.setAttribute('role','status');document.body.insertAdjacentHTML('beforeend','<i id="gtint" aria-hidden="true"></i><i id="gsweep" aria-hidden="true"></i>');document.body.append(hold)}
+  const sym=(CUR_INFO[c]||[c])[0],name=sal?sal.name:(t.note||'Salary'),when=t.forMonth?'for '+mLong(t.forMonth):fDateT(t.date),money=v=>'+'+fmtC(v,c);
+  const diff=sal&&t.expected?amt-t.expected:0,extra=Math.abs(diff)>=.005?'<div class="gx">'+esc(fmtC(Math.abs(diff),c))+(diff>0?' more':' less')+' than expected</div>':'';
+  let dust='';for(let i=0;i<24;i++){const a=Math.random()*Math.PI*2,R=70+Math.random()*120;dust+='<b style="--x:'+Math.round(Math.cos(a)*R)+'px;--y:'+Math.round(Math.sin(a)*R*.8-40)+'px;--s:'+(3+Math.random()*4).toFixed(1)+'px;--d:'+(1.4+Math.random()).toFixed(2)+'s;--l:'+(.15+Math.random()*.5).toFixed(2)+'s"></b>'}
+  hold.innerHTML='<span class="sr">Salary logged: '+esc(money(amt))+'. '+esc(name)+', '+esc(when)+'.</span><div class="gcard" aria-hidden="true" title="Close"><div class="gdust">'+dust+'</div><div class="gcoin"><i></i><b'+(sym.length>1?' class="sm"':'')+'>'+esc(sym)+'</b></div><div class="gk">Salary logged</div><div class="gamt">'+esc(money(still?amt:0))+'</div><div class="gsub">'+esc(name)+' · '+esc(when)+'</div>'+extra+'</div>';
+  thGold=1;applyTheme(phase==='app'?view.tab:'');auroraGold(1);
+  root.classList.remove('gold');void root.offsetWidth;root.classList.add('gold');
+  if(!still){const el=hold.querySelector('.gamt'),t0=performance.now(),run=n=>{const k=Math.min(1,(n-t0-250)/1300);if(!el.isConnected)return;el.textContent=money(k<=0?0:amt*(1-Math.pow(1-k,4)));if(k<1)requestAnimationFrame(run)};requestAnimationFrame(run)}
+  const end=()=>{if(!thGold)return;goldT.forEach(clearTimeout);goldT.length=0;thGold=0;applyTheme(phase==='app'?view.tab:'');auroraGold(0);root.classList.remove('gold');
+    const cd=hold.querySelector('.gcard');if(!cd)return;if(still)hold.innerHTML='';else{cd.classList.add('out');goldT.push(setTimeout(()=>{hold.innerHTML=''},560))}};
+  hold.querySelector('.gcard').onclick=end;goldMoment.end=end;goldT.push(setTimeout(end,still?2800:3600))}
+addEventListener('keydown',e=>{if(e.key==='Escape'&&thGold&&goldMoment.end)goldMoment.end()});
 function vOverview(){
   const d=D(),P=dashData(),p=P.l,cs=P.cs,first=(prof().fullName||'').split(' ')[0];DASH.P=p.length?P:null;
   const yr=byMonth(p),best=yr.reduce((a,b)=>(b.i-b.o)>(a.i-a.o)?b:a,yr[0]);
