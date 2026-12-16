@@ -735,6 +735,53 @@ input[type=range]{width:100%;min-height:32px;padding:0;background:none;border:0;
 ::view-transition-old(*){animation-duration:.2s}
 ::view-transition-new(*){animation-duration:.42s}
 .vtb .bk{animation:none}
+/* ---------- closed payments: achievements ---------- */
+.bshi{width:20px;height:20px;fill:none;stroke:var(--acc-ink);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px;margin-right:8px}
+.ach{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,170px),1fr));gap:14px}
+.medal{display:flex;flex-direction:column;align-items:center;gap:4px;width:100%;min-height:0;padding:20px 12px 16px;text-align:center;font:inherit;color:inherit;white-space:normal;cursor:pointer;position:relative;overflow:hidden;
+  background:radial-gradient(90% 60% at 50% 0%,color-mix(in srgb,var(--pc) 18%,transparent),transparent 70%),var(--panel);border:1px solid var(--line);border-radius:var(--rad);box-shadow:var(--pshadow);
+  transition:transform .25s cubic-bezier(.2,.8,.2,1),box-shadow .25s,border-color .25s;animation:bkin .5s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i)*60ms)}
+.medal:hover{transform:translateY(-3px);border-color:color-mix(in srgb,var(--pc) 50%,var(--line));box-shadow:0 16px 36px -14px color-mix(in srgb,var(--pc) 60%,transparent)}
+.medal:focus-visible{outline:2px solid var(--pci);outline-offset:3px}
+.medal b{font:600 16px/1.3 'Space Grotesk',Inter,system-ui,sans-serif;overflow-wrap:anywhere}
+.medal .m{font-size:13px}
+.medal .mdt{font-weight:700;color:var(--pci)}
+.mdl{position:relative;width:88px;height:88px;flex:none;border-radius:50%;background:var(--ring);display:grid;place-items:center;margin-bottom:8px;box-shadow:0 10px 26px -12px color-mix(in srgb,var(--pc) 75%,transparent)}
+.mdl::before{content:"";position:absolute;inset:7px;border-radius:50%;background:var(--surf);box-shadow:inset 0 2px 6px rgba(0,0,0,.25)}
+.mdl::after{content:"";position:absolute;inset:0;border-radius:50%;background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.55) 50%,transparent 65%);background-size:250% 100%;background-position:150% 0;mix-blend-mode:overlay;pointer-events:none}
+.medal:hover .mdl::after,.medal.mnew .mdl::after{animation:mshine 1.1s ease-out}
+@keyframes mshine{to{background-position:-60% 0}}
+.mdi{position:relative;display:grid;place-items:center}
+.mdi svg{width:34px;height:34px;fill:none;stroke:var(--pci);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.mdk{position:absolute;right:-1px;bottom:-1px;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--pc);box-shadow:0 0 0 3px var(--surf)}
+.mdk svg{width:16px;height:16px;fill:none;stroke:#07090d;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.medal.mnew{animation:mpop 1.5s ease-out}
+@keyframes mpop{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--pc) 75%,transparent)}100%{box-shadow:0 0 0 32px transparent}}
+.mdl.big{width:72px;height:72px;margin:0}.mdl.big .mdi svg{width:28px;height:28px}
+.pjump{display:inline-flex;align-items:center;gap:8px}
+.pjump .cnum{padding:0 7px;border-radius:9px;background:color-mix(in srgb,var(--ink) 8%,transparent);font-size:13px;color:var(--mute)}
+.pjump svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+/* the story of a closed payment */
+#ov form.side.pdet{width:min(520px,100%)}
+.pdh{display:flex;gap:14px;align-items:center}
+.pdh h2{margin:0;overflow-wrap:anywhere}.pdh .m{margin:3px 0 0}
+.pdg{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:4px}
+.pdg>div{padding:12px;border-radius:12px;background:color-mix(in srgb,var(--ink) 5%,transparent);min-width:0}
+.pdg span{display:block;font-size:13px;color:var(--mute)}
+.pdg b{display:block;font:700 19px/1.25 'Space Grotesk',Inter,system-ui,sans-serif;margin:2px 0;overflow-wrap:anywhere}
+.pdh3{font-size:16px;margin:18px 0 4px}
+.pdg .pf b{font:600 15px/1.35 Inter,system-ui,sans-serif}
+@media (max-width:520px){.if .wx{display:none}}
+.ptl{list-style:none;margin:0;padding:0}
+.ptl li{position:relative;display:flex;gap:12px;align-items:center;padding:8px 0 8px 28px}
+.ptl li::before{content:"";position:absolute;left:6px;top:0;bottom:0;width:2px;background:color-mix(in srgb,var(--ink) 12%,transparent)}
+.ptl li:first-child::before{top:50%}.ptl li:last-child::before{bottom:50%}
+.ptl i{position:absolute;left:0;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:50%;background:var(--c);box-shadow:0 0 0 3px var(--surf),inset 0 0 0 1.5px color-mix(in srgb,var(--ink) 25%,transparent)}
+.ptl li>div{flex:1;min-width:0;display:flex;flex-direction:column}
+.ptl .m{margin:0;font-size:13px}
+.ptl li.late .m{color:var(--warn)}
+.ptl button{flex:none}
+.if svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;margin-right:6px;vertical-align:-3px}
 .still .draw{stroke-dashoffset:0}
 </style>
 </head>
@@ -2354,7 +2401,7 @@ function pSchedule(p,st){const c=payCur(p),t=today(),ir=+p.rate>0&&st.interest!=
     return '<tr class="'+(pd?'ppd':d<0?'pod':'')+'"><td data-l="#" style="white-space:nowrap"><i class="pdot" style="background:'+(pd?pColAt(p,x.k,st.n):'transparent')+'"></i>'+x.k+'</td><td data-l="Month" style="white-space:nowrap">'+esc(mName(x.m))+'</td><td data-l="Amount" class="num">'+esc(fmtC(g?+g.amount||0:x.amt,g?txCur(g):c))+'</td>'+(ir?'<td data-l="Interest" class="num">'+esc(fmtC(x.int,c))+'</td>':'')+'<td data-l="Status">'+esc(s)+'</td><td>'+(g?'<button class="s" data-edit="'+esc(g.id)+'">Edit</button>':'')+'</td></tr>'}).join('')+'</tbody></table></div>'}
 function pCard(p){
   const st=payState(p),c=payCur(p),acc=S.accounts.find(a=>a.id===p.accountId),due=payDue(p,st),x=st.next&&st.rows[st.next-1],open=!!(view.sched&&view.sched[p.id]),pct=Math.floor(st.cnt/st.n*100),last=st.rows[st.n-1];
-  return '<div class="panel pcard'+(st.done?' pfin':'')+(open?' wide':'')+'" style="--pc:'+st.col+';--pci:'+pInk(st.col)+'">'+
+  return '<div class="panel pcard'+(st.done?' pfin':'')+(open?' wide':'')+'" data-pid="'+esc(p.id)+'" style="--pc:'+st.col+';--pci:'+pInk(st.col)+'">'+
     '<div class="ph"><div class="pring" data-pring="'+esc(p.id)+'">'+payRing(p,st)+'<span class="pico">'+picSvg(p.icon)+'</span></div>'+
     '<div class="pm"><div class="n">'+esc(p.name)+'</div><div class="pamt"><b>'+esc(fmtC(st.pmt,c))+'</b> a month · day '+(Math.round(+p.payDay)||1)+'</div>'+
     '<div class="m">'+(p.lender?esc(p.lender)+' · ':'')+(acc?'from '+accWhere(acc):'<span class="cash">Paid by hand (cash)</span>')+'</div></div>'+
@@ -2363,13 +2410,15 @@ function pCard(p){
     '<div class="pprog"><span><b>'+st.cnt+'</b> of '+st.n+' paid</span><span class="pp">'+pct+'%</span></div>'+
     '<div class="m">'+(st.done?esc(fmtC(st.total,c))+' paid in all':esc(fmtC(st.left,c))+' left · last payment '+esc(mName(last.m)))+(+p.rate>0?' · '+esc(String(+p.rate))+'% a year'+(st.interest!=null?', '+esc(fmtC(st.interest,c))+' interest':''):st.interest===0?' · no interest':'')+'</div>'+
     '<div class="stat '+due.cls+'">'+esc(due.txt)+'</div>'+
-    '<div class="bar2" style="margin:12px 0 0">'+(x?'<button class="p pbtn" data-paynow="'+esc(p.id)+'">'+ICK+'Mark '+esc(mLabel(x.m))+' paid</button>':'')+'<button data-sched="'+esc(p.id)+'" aria-expanded="'+open+'">Schedule</button><button class="icb" data-editpay="'+esc(p.id)+'" title="Edit" aria-label="Edit '+esc(p.name)+'">'+IC.pen+'</button></div>'+
+    '<div class="bar2" style="margin:12px 0 0">'+(x?'<button class="p pbtn" data-paynow="'+esc(p.id)+'">'+ICK+'Mark '+esc(mLabel(x.m))+' paid</button>':'<button class="p pbtn" data-arch="'+esc(p.id)+'">'+ARCH+'Archive it</button>')+'<button data-sched="'+esc(p.id)+'" aria-expanded="'+open+'">Schedule</button><button class="icb" data-editpay="'+esc(p.id)+'" title="Edit" aria-label="Edit '+esc(p.name)+'">'+IC.pen+'</button></div>'+
     (open?pSchedule(p,st):'')+'</div>'}
 const sumCur=list=>{const m={};list.forEach(([v,c])=>{m[c]=(m[c]||0)+v});const e=Object.entries(m).filter(([,v])=>Math.abs(v)>=.005);return e.length?e.map(([c,v])=>fmtC(v,c)).join(' + '):fmtC(0)};
 function vPayments(){
   const head='<h1>Payments</h1><p class="sub">Loans and instalments you pay on a set day. Mark each one paid when it goes out, and its colour moves one step from your first payment toward your last.</p><div class="bar2"><button class="p" data-newpay>+ New payment</button></div>';
+  const all=S.payments.map(p=>({p,st:payState(p)})),arch=all.filter(o=>o.p.closed);
   if(!S.payments.length)return head+'<div class="panel pempty"><div class="pei">'+['car','house','phone','cap','plane','ring'].map(k=>'<span>'+picSvg(k)+'</span>').join('')+'</div><div style="flex:1;min-width:220px"><h2 style="margin:0 0 4px">No payments yet</h2><p class="m" style="margin:0">Add a loan, or anything you pay in parts: a car, a phone, a course. Pick an icon and colours, then mark each month paid.</p></div></div>';
-  const cm=ym(today()),L=S.payments.map(p=>({p,st:payState(p)})),run=L.filter(o=>!o.st.done);
+  const cm=ym(today()),L=all.filter(o=>!o.p.closed),run=L.filter(o=>!o.st.done);
+  if(!L.length)return head.replace('</div>',(arch.length?'<button class="pjump" data-jclosed>'+TROPHY+'Closed payments <span class="cnum">'+arch.length+'</span></button>':'')+'</div>')+'<div class="panel empty">No payments running. Add one, or open a closed one below to see its story.</div>'+closedHTML(arch);
   const now=L.map(o=>({o,x:o.st.rows.find(r=>r.m===cm)})).filter(z=>z.x),nowPaid=now.filter(z=>z.o.st.paid(z.x.k)).length;
   const nx=run.map(o=>({o,x:o.st.rows[o.st.next-1]})).sort((a,b)=>a.x.due.localeCompare(b.x.due))[0];
   const end=run.map(o=>o.st.rows[o.st.n-1].m).sort().pop();
@@ -2379,7 +2428,7 @@ function vPayments(){
     tile('Next payment',nx?esc(nx.o.p.name):'None',nx?esc(fDate(nx.x.due))+' · '+esc(fmtC(nx.x.amt,payCur(nx.o.p))):'Everything is paid off')+
     tile('Debt free',end?esc(mLong(end)):'Now',end?'When the last payment goes out':'Every payment is done')+'</div>';
   const order=L.filter(o=>!o.st.done).concat(L.filter(o=>o.st.done));
-  return head+sum+'<div class="pays">'+order.map(o=>pCard(o.p)).join('')+'</div>'}
+  return head.replace('</div>',(arch.length?'<button class="pjump" data-jclosed>'+TROPHY+'Closed payments <span class="cnum">'+arch.length+'</span></button>':'')+'</div>')+sum+'<div class="pays">'+order.map(o=>pCard(o.p)).join('')+'</div>'+closedHTML(arch)}
 /* on the overview: what is due this month, with one tap to mark it */
 function payStrip(){
   if(!S.payments.length)return '';
@@ -2630,7 +2679,7 @@ const brandC=b=>b.id==='loose'?'#6f7d86':brandOf(b).c;
 const cardShade=c=>tFit(c,[['#ffffff',4.8]],-1);
 const idSet=accs=>new Set(accs.map(a=>a.id));
 const bankTx=accs=>{const s=idSet(accs);return S.tx.filter(t=>s.has(t.accountId))};
-const bankPays=accs=>{const s=idSet(accs);return S.payments.filter(p=>s.has(p.accountId))};
+const bankPays=accs=>{const s=idSet(accs);return S.payments.filter(p=>s.has(p.accountId)&&!p.closed)};
 const bankSals=accs=>{const s=idSet(accs);return S.salaries.filter(x=>s.has(x.accountId))};
 const vtn=id=>String(id).replace(/[^a-zA-Z0-9_-]/g,'');
 const bankLoc=b=>[b.branch,b.city,b.country].filter(Boolean).join(', ');
@@ -2671,7 +2720,7 @@ function vBank(b){
 const MVI='<svg viewBox="0 0 24 24" aria-hidden="true" class="mvi"><path d="M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4"/></svg>';
 /* an account or card: cards look like cards; everything can be dropped on, and dragged */
 function accTile(a,i,c){
-  const t=normType(a.type),ac=a.currency||cur,bal=accBal(a),ln=S.accounts.find(x=>x.id===a.linkedId),card=isCard(a),pays=S.payments.filter(p=>p.accountId===a.id),sals=S.salaries.filter(x=>x.accountId===a.id);
+  const t=normType(a.type),ac=a.currency||cur,bal=accBal(a),ln=S.accounts.find(x=>x.id===a.linkedId),card=isCard(a),pays=S.payments.filter(p=>p.accountId===a.id&&!p.closed),sals=S.salaries.filter(x=>x.accountId===a.id);
   const tags=pays.map(p=>{const st=payState(p);return '<span class="tg" style="--pc:'+st.col+';--pci:'+pInk(st.col)+'">'+picSvg(p.icon)+esc(p.name)+'</span>'}).join('')+sals.map(x=>'<span class="tg sal">'+SALI+esc(x.name)+'</span>').join('');
   const bits=[];if(t==='Savings'&&+a.rate)bits.push(esc(+a.rate)+'% a year');if(t==='Deposit'){if(+a.rate)bits.push(esc(+a.rate)+'% a year');if(a.maturity)bits.push((a.maturity<today()?'Matured ':'Matures ')+fDate(a.maturity))}
   if(t==='Credit card'){if(+a.limit)bits.push('Limit '+esc(fmtC(+a.limit,ac)));if(+a.billDay)bits.push('Bill on day '+(+a.billDay))}
@@ -2686,12 +2735,12 @@ function accTile(a,i,c){
 const SALI='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.8"/></svg>';
 function dChip(kind,o,c){
   if(kind==='pay'){const st=payState(o),x=st.next&&st.rows[st.next-1],pc=payCur(o);
-    return '<div class="dchip" data-drag="pay:'+esc(o.id)+'" style="--pc:'+st.col+';--pci:'+pInk(st.col)+'"><button type="button" class="s icb dgrip" data-dg="pay:'+esc(o.id)+'" aria-label="Choose the account '+esc(o.name)+' is paid from" title="Drag onto an account or card">'+IC.grip+'</button><span class="pring sm" data-pring="'+esc(o.id)+'">'+payRing(o,st)+'<span class="pico">'+picSvg(o.icon)+'</span></span><div class="pm"><b>'+esc(o.name)+'</b><div class="m">'+esc(fmtC(st.pmt,pc))+' a month · '+st.cnt+' of '+st.n+' paid'+(x?' · next '+fDate(x.due):' · paid off')+' · from '+esc(accName(o.accountId))+'</div></div>'+(x?'<button type="button" class="p pbtn" data-paynow="'+esc(o.id)+'">'+ICK+'Mark '+esc(mLabel(x.m))+' paid</button>':'')+'</div>'}
+    return '<div class="dchip" data-drag="pay:'+esc(o.id)+'" style="--pc:'+st.col+';--pci:'+pInk(st.col)+'"><button type="button" class="s icb dgrip" data-dg="pay:'+esc(o.id)+'" aria-label="Choose the account '+esc(o.name)+' is paid from" title="Drag onto an account or card">'+IC.grip+'</button><span class="pring sm" data-pring="'+esc(o.id)+'">'+payRing(o,st)+'<span class="pico">'+picSvg(o.icon)+'</span></span><div class="pm"><b>'+esc(o.name)+'</b><div class="m">'+esc(fmtC(st.pmt,pc))+' a month · '+st.cnt+' of '+st.n+' paid'+(x?' · next '+fDate(x.due):' · paid off')+' · from '+esc(accName(o.accountId))+'</div></div>'+(x?'<button type="button" class="p pbtn" data-paynow="'+esc(o.id)+'">'+ICK+'Mark '+esc(mLabel(x.m))+' paid</button>':'<button type="button" class="pbtn" data-arch="'+esc(o.id)+'">'+ARCH+'Archive it</button>')+'</div>'}
   const sc=salCur(o),stt=salStatus(o,ym(today()));
   return '<div class="dchip" data-drag="sal:'+esc(o.id)+'"><button type="button" class="s icb dgrip" data-dg="sal:'+esc(o.id)+'" aria-label="Choose where '+esc(o.name)+' lands" title="Drag onto an account">'+IC.grip+'</button><span class="sali">'+SALI+'</span><div class="pm"><b>'+esc(o.name)+'</b><div class="m">'+esc(fmtC(+o.amount||0,sc))+' on day '+(Math.round(+o.payDay)||1)+' · lands in '+esc(accName(o.accountId))+' · '+esc(stt.txt)+'</div></div>'+(stt.got?'':'<button type="button" class="pbtn" data-logsal="'+esc(o.id)+'" data-month="'+ym(today())+'">Log '+esc(mLabel(ym(today())))+'</button>')+'</div>'}
 const accName=id=>{const a=S.accounts.find(x=>x.id===id);return a?(bankName(a.bankId)?bankName(a.bankId)+' · ':'')+a.name:'cash'};
 function bankBoard(b,accs){
-  const c=brandC(b),pays=bankPays(accs),sals=bankSals(accs),ids=idSet(accs),op=S.payments.filter(p=>!ids.has(p.accountId)),os=S.salaries.filter(x=>!ids.has(x.accountId)),nm=esc(b.name);
+  const c=brandC(b),pays=bankPays(accs),sals=bankSals(accs),ids=idSet(accs),op=S.payments.filter(p=>!ids.has(p.accountId)&&!p.closed),os=S.salaries.filter(x=>!ids.has(x.accountId)),nm=esc(b.name);
   return (accs.length?'<p class="m dndh">'+IC.grip+'<span>Drag a payment or a salary onto an account or card to change where it goes. Drag one account onto another to move money. On a phone, drag by the dotted handle.</span></p>':'')+
     '<div class="accg">'+accs.map((a,i)=>accTile(a,i,c)).join('')+(b.id!=='loose'?'<button type="button" class="addt" data-newacc="'+esc(b.id)+'"><span class="plus">+</span>Add an account or card</button>':'')+'</div>'+
     '<h2 class="bsh">Payments from '+nm+'</h2>'+(pays.length?'<div class="dchips">'+pays.map(p=>dChip('pay',p)).join('')+'</div>':'<p class="m">'+(op.length?'None yet. Drag one in from the list below.':'None yet. <a href="#payments">Add a payment</a> and choose a card at this bank.')+'</p>')+
@@ -2796,6 +2845,56 @@ function ccTilt(e){const c=e.target.closest&&e.target.closest('.ccv');if(still||
   if(!c||e.pointerType!=='mouse')return;const r=c.getBoundingClientRect(),px=(e.clientX-r.left)/r.width-.5,py=(e.clientY-r.top)/r.height-.5;
   c.style.setProperty('--rx',(-py*10).toFixed(2)+'deg');c.style.setProperty('--ry',(px*14).toFixed(2)+'deg');c.style.setProperty('--sx',(px*80).toFixed(1)+'%');ccTilt.c=c}
 $('#app').addEventListener('pointerdown',dndDown);addEventListener('pointermove',dndMove,{passive:false});addEventListener('pointerup',dndUp);addEventListener('pointercancel',dndUp);$('#app').addEventListener('pointermove',ccTilt);
+/* ---------- closed payments: a paid-off payment is archived as an achievement, with its whole story ---------- */
+const ARCH='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/></svg>';
+const TROPHY='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8.5 20h7M9.5 17h5"/></svg>';
+const pRingBg=p=>{const g=pGr(p);return 'conic-gradient('+[0,.25,.5,.75,1].map(x=>pMix(g[1],g[2],x)).join(',')+')'};
+const durTxt=n=>{const y=Math.floor(n/12),m=n%12;return [y?y+' year'+(y>1?'s':''):'',m?m+' month'+(m>1?'s':''):''].filter(Boolean).join(' and ')||'Under a month'};
+function pMedal(p,i){const st=payState(p),c=payCur(p),last=st.rows[st.n-1];
+  return '<button type="button" class="medal" data-pdet="'+esc(p.id)+'" style="--i:'+i+';--pc:'+st.col+';--pci:'+pInk(st.col)+';--ring:'+pRingBg(p)+'" aria-label="'+esc(p.name)+', paid off. See everything that happened"><span class="mdl"><span class="mdi">'+picSvg(p.icon)+'</span><span class="mdk">'+ICK+'</span></span><b>'+esc(p.name)+'</b><span class="m">Paid off '+esc(mName(last.m))+'</span><span class="mdt">'+esc(fmtC(st.total,c))+'</span></button>'}
+function closedHTML(arch){
+  if(!arch.length)return '';const L=arch.slice().sort((a,b)=>String(b.p.closed).localeCompare(String(a.p.closed)));
+  return '<h2 class="bsh" id="pclosed">'+TROPHY.replace('<svg','<svg class="bshi"')+'Closed payments</h2><p class="m" style="margin:-4px 0 12px">Paid off and put away. Open one to see everything that happened.</p><div class="ach">'+L.map((o,i)=>pMedal(o.p,i)).join('')+'</div>'}
+function payArchive(id){
+  const p=S.payments.find(x=>x.id===id);if(!p)return;
+  const card=document.querySelector('.pcard[data-pid="'+CSS.escape(id)+'"]'),r=card&&card.getBoundingClientRect(),sy=scrollY;
+  put('payments',Object.assign({},p,{closed:today()}));
+  toast(p.name+' moved to Closed payments.',()=>put('payments',Object.assign({},p,{closed:''})));
+  const m=document.querySelector('.medal[data-pdet="'+CSS.escape(id)+'"]');if(!m)return;
+  m.scrollIntoView({block:'center'});m.classList.add('mnew');setTimeout(()=>m.classList.remove('mnew'),1600);
+  if(!r||still)return;const r2=m.getBoundingClientRect(),top=r.top+sy-scrollY;
+  m.animate([{transform:'translate('+Math.round(r.left+r.width/2-r2.left-r2.width/2)+'px,'+Math.round(top+r.height/2-r2.top-r2.height/2)+'px) scale('+Math.max(.5,Math.min(2.2,r.width/r2.width)).toFixed(3)+')',opacity:.3},{transform:'none',opacity:1}],{duration:820,easing:'cubic-bezier(.2,.8,.2,1)'})}
+function payUnarchive(id){const p=S.payments.find(x=>x.id===id);if(!p)return;put('payments',Object.assign({},p,{closed:''}));toast(p.name+' is back in your payments.',()=>put('payments',Object.assign({},p,{closed:today()})))}
+/* the story: totals, interest, on time or late, the cards it came from, and every payment */
+function payDetails(id){
+  const p=S.payments.find(x=>x.id===id);if(!p)return;
+  const st=payState(p),c=payCur(p),f=$('#fm'),got=Object.values(st.got).sort((a,b)=>a.n-b.n),pre=st.rows.filter(r=>r.k<=st.pre&&!st.got[r.k]);
+  const paid=r2(got.reduce((a,t)=>a+(+t.amount||0),0)+pre.reduce((a,r)=>a+r.amt,0));
+  const lates=got.map(t=>{const r=st.rows[t.n-1];return r?dayDiff(String(t.date),r.due):0}),late=lates.filter(d=>d>0),onTime=got.length-late.length;
+  const used=[...new Set(got.map(t=>t.accountId||''))],from=(used.length?used:[p.accountId||'']).map(a=>a?accName(a):'cash');
+  const first=st.rows[0].m,last=st.rows[st.n-1].m,mon=st.n;
+  const tile=(k,v,s,cl)=>'<div'+(cl?' class="'+cl+'"':'')+'><span>'+k+'</span><b>'+v+'</b><span>'+s+'</span></div>';
+  const tl=st.rows.map(r=>{const t=st.got[r.k],pd=st.paid(r.k);let s,cls='';
+    if(t){const d=dayDiff(String(t.date),r.due);s='Paid '+fDate(t.date)+' · '+fmtC(+t.amount||0,txCur(t))+' · from '+accName(t.accountId)+(d>0?' · '+d+' day'+(d>1?'s':'')+' late':' · on time');cls=d>0?'late':'ok'}
+    else s=pd?'Paid before Flowbook · '+fmtC(r.amt,c):'Not marked as paid';
+    return '<li class="'+cls+'" style="--c:'+(pd?pColAt(p,r.k,st.n):'transparent')+'"><i></i><div><b>Payment '+r.k+' · '+esc(mName(r.m))+'</b><span class="m">'+esc(s)+'</span></div>'+(t?'<button type="button" class="s" data-edtx="'+esc(t.id)+'">Edit</button>':'')+'</li>'}).join('');
+  $('#toast').classList.remove('on');$('#ov').classList.add('dock');f.className='side pdet';f.onsubmit=e=>e.preventDefault();f.oninput=null;f.onchange=null;f.dataset.card='';
+  f.innerHTML='<div class="ih pdh" style="--pc:'+st.col+';--pci:'+pInk(st.col)+';--ring:'+pRingBg(p)+'"><span class="mdl big"><span class="mdi">'+picSvg(p.icon)+'</span><span class="mdk">'+ICK+'</span></span><div><h2>'+esc(p.name)+'</h2><p class="m">'+(st.done?'Paid off':'Not finished')+' · '+esc(mName(first))+' to '+esc(mName(last))+' · '+esc(durTxt(mon))+(p.closed?' · closed '+esc(fDate(p.closed)):'')+'</p></div></div>'+
+    '<div class="ib"><div class="pdg">'+
+      tile('Paid in all',esc(fmtC(paid,c)),st.n+' payment'+(st.n===1?'':'s')+(pre.length?', '+pre.length+' before Flowbook':''))+
+      tile('Interest',st.interest==null?'—':st.interest>0?esc(fmtC(st.interest,c)):'None',+p.rate>0?esc(String(+p.rate))+'% a year':st.interest==null?'The loan amount was not set':'No interest')+
+      tile('On time',got.length?onTime+' of '+got.length:'—',late.length?late.length+' late, '+Math.round(late.reduce((a,b)=>a+b,0)/late.length)+' days on average':got.length?'Every payment on time':'None logged in Flowbook')+
+      tile('Paid from',esc(from.join(', ')),p.lender?'To '+esc(p.lender):'','pf')+'</div>'+
+      pJourney(p,st)+(p.notes?'<p class="m">'+esc(p.notes)+'</p>':'')+
+      '<h3 class="pdh3">Every payment</h3><ol class="ptl">'+tl+'</ol></div>'+
+    '<div class="if">'+(p.closed?'<button type="button" data-unarch="'+esc(p.id)+'">Move back<span class="wx"> to payments</span></button>':st.done?'<button type="button" class="p" data-arch="'+esc(p.id)+'">'+ARCH+'Archive it</button>':'')+'<span class="sp"></span><button type="button" data-epay="'+esc(p.id)+'">Edit</button><button type="button" class="p" id="fcan">Close</button></div>';
+  f.onclick=e=>{const b=e.target.closest('button');if(!b)return;
+    if(b.id==='fcan')closeOv();
+    else if(b.dataset.unarch){closeOv();payUnarchive(b.dataset.unarch)}
+    else if(b.dataset.arch){closeOv();payArchive(b.dataset.arch)}
+    else if(b.dataset.epay){payForm(p)}
+    else if(b.dataset.edtx){const t=S.tx.find(y=>y.id===b.dataset.edtx);if(t)txForm(t)}};
+  $('#ov').classList.add('on');const cb=$('#fcan');if(cb&&matchMedia('(pointer:fine)').matches)cb.focus()}
 function vOverview(){
   const d=D(),P=dashData(),p=P.l,cs=P.cs,first=(prof().fullName||'').split(' ')[0];DASH.P=p.length?P:null;
   const yr=byMonth(p),best=yr.reduce((a,b)=>(b.i-b.o)>(a.i-a.o)?b:a,yr[0]);
@@ -2916,6 +3015,9 @@ $('#app').addEventListener('click',e=>{
   if(cid&&(x=g('data-dir'))){const v=x.dataset.dir;setCard(cid,c=>{c.o=Object.assign({},c.o,{dir:v})},1);return}
   if(x=g('data-dmv')){const P=DASH.P;if(P){const m=P.months[P.months.indexOf(P.dm)-(+x.dataset.dmv)];if(m){view.dm=m;render()}}return}
   if(x=g('data-dm')){const C=cid&&cardById(cid),m=x.dataset.dm;if(C&&C.mm)setCard(cid,c=>{c.mm=m},1);else{view.dm=m;render()}return}
+  if(x=g('data-arch')){payArchive(x.dataset.arch);return}
+  if(x=g('data-pdet')){payDetails(x.dataset.pdet);return}
+  if(g('data-jclosed')){const c=$('#pclosed');if(c)c.scrollIntoView({behavior:still?'auto':'smooth',block:'start'});return}
   if(x=g('data-obank')){bankGo(x.dataset.obank);return}
   if(g('data-bback')){bankGo('');return}
   if(x=g('data-bpane')){view.bpane=x.dataset.bpane;render();return}
