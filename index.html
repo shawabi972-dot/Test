@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Flowbook money manager</title>
-<meta name="claude:search" content="A password-protected personal money manager for salaries, income and expenses, on a softly moving WebGL aurora background with light and dark colour themes. People log money in and out, keep books for each business, contacts and companies, set up salaries, add banks and accounts, and import bank statements. The overview is a dashboard of animated chart cards, such as donuts, treemaps, money flow, lines and a spending calendar, that can be added, moved, resized and compared month against month. It works like a personal finance or budgeting app.">
+<meta name="claude:search" content="A password-protected personal money manager for salaries, income and expenses, on a softly moving WebGL aurora background with light and dark colour themes. People log money in and out, keep books for each business, contacts and companies, set up salaries and loan or instalment payments, add banks and accounts, and import bank statements. The overview is a dashboard of animated chart cards, such as donuts, treemaps, money flow, lines and a spending calendar, that can be added, moved, resized and compared month against month. It works like a personal finance or budgeting app.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap">
 <style>
@@ -524,6 +524,107 @@ input[type=range]{width:100%;min-height:32px;padding:0;background:none;border:0;
 .gdust b{position:absolute;left:-3px;top:-3px;width:var(--s);height:var(--s);border-radius:50%;background:radial-gradient(circle,#fff8dc,#ffd45c 45%,rgba(255,180,40,0) 70%);box-shadow:0 0 8px rgba(255,200,90,.9);opacity:0;animation:gdust var(--d) var(--l) cubic-bezier(.15,.7,.3,1) both}
 @keyframes gdust{0%{transform:translate(0,0) scale(.3);opacity:0}12%{opacity:1}100%{transform:translate(var(--x),var(--y)) scale(1);opacity:0}}
 .still .gdust,.still #gsweep{display:none}
+/* ---------- payments ---------- */
+.psum{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px;margin-bottom:12px}
+@media (max-width:520px){.psum{gap:8px}.psum .panel{padding:12px}.psum b{font-size:18px}}
+.psum .panel{padding:14px 16px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.psum b{font:700 21px/1.25 'Space Grotesk',Inter,system-ui,sans-serif;overflow-wrap:anywhere}
+.pays{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:12px}
+.pcard{position:relative;background:radial-gradient(130% 80% at 0% 0%,color-mix(in srgb,var(--pc) 15%,transparent),transparent 62%),var(--panel)}
+.pcard .ph{display:flex;gap:14px;align-items:center}
+.pcard .pm{flex:1;min-width:0}
+.pcard .n{font:600 19px/1.25 'Space Grotesk',Inter,system-ui,sans-serif;overflow-wrap:anywhere}
+.pamt{margin:2px 0}.pamt b{color:var(--pci);font-size:17px}
+.pring{position:relative;width:76px;height:76px;flex:none;display:grid;place-items:center;border-radius:50%}
+.pring>svg{position:absolute;inset:0;width:100%;height:100%}
+.pring>svg path{fill:none;stroke-width:7}
+.pring>svg .trk{stroke:color-mix(in srgb,var(--ink) 14%,transparent)}
+.pico{display:grid;place-items:center}
+.pico svg{width:28px;height:28px;fill:none;stroke:var(--pci);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.pring.sm{width:46px;height:46px}.pring.sm>svg path{stroke-width:8}.pring.sm .pico svg{width:19px;height:19px}
+.pring.land{animation:pland 1s cubic-bezier(.2,.8,.2,1)}
+@keyframes pland{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--pc) 75%,transparent),0 0 30px var(--pc)}100%{box-shadow:0 0 0 26px transparent,0 0 0 transparent}}
+.pjour{position:relative;height:8px;border-radius:99px;margin:16px 0 8px}
+.pjour i{position:absolute;inset:0;border-radius:inherit}
+.pjour::after{content:"";position:absolute;top:0;bottom:0;left:var(--f);right:0;border-radius:0 99px 99px 0;background:color-mix(in srgb,var(--surf) 74%,transparent)}
+.pjour b{position:absolute;z-index:1;left:var(--f);top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:var(--pc);box-shadow:0 0 0 3px var(--surf),0 0 14px var(--pc)}
+.pprog{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-weight:600;margin-bottom:2px}
+.pprog .pp{font:700 22px/1 'Space Grotesk',Inter,system-ui,sans-serif;color:var(--pci)}
+.pcard .bar2 .icb{flex:none;margin-left:auto}
+.pcard .icb svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pcard.wide{grid-column:1/-1}
+.pcard [data-sched][aria-expanded=true]{background:color-mix(in srgb,var(--pc) 20%,transparent);border-color:color-mix(in srgb,var(--pc) 55%,transparent)}
+.pbtn{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.pbtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.psch{margin-top:12px;max-height:340px;overflow:auto}
+.pdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;vertical-align:1px;box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--ink) 28%,transparent)}
+.psch tr.pod td{color:var(--out)}
+.pstrip{margin-bottom:12px}
+.pstrip .psh{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.pstrip h2{margin:0;font-size:18px}
+.pstrip .psh a{color:var(--acc-ink);font-weight:600}
+.prow{display:flex;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.psh+.prow{border-top:0}
+.prow .pm{flex:1;min-width:0}
+.prow .pbtn{flex:none}
+.pempty{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.pei{display:grid;grid-template-columns:repeat(3,42px);gap:8px}
+.pei span{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--acc) 13%,transparent)}
+.pei svg{width:22px;height:22px;fill:none;stroke:var(--acc-ink);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+/* the payment form */
+#ov form.side.payf{width:min(470px,100%)}
+.ppv{display:flex;gap:14px;align-items:center}
+.ppv h2{margin:0;font-size:20px;overflow-wrap:anywhere}.ppv .m{margin:2px 0 0}.ppv .pm{min-width:0}
+.pics{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;max-height:212px;overflow:auto;padding:3px}
+.pic{min-height:44px;padding:0;display:grid;place-items:center;border-radius:12px}
+.pic svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.pic.on{background:color-mix(in srgb,var(--acc) 20%,transparent);border-color:var(--acc);color:var(--acc-ink)}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pcalc{margin:-4px 0 14px}.pfh{margin:-6px 0 14px}
+.pgr{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.pg{min-height:34px;border-radius:99px;border:0;padding:0}
+.pg.on{box-shadow:0 0 0 2px var(--surf),0 0 0 4px var(--ink)}
+/* ---------- the payment moment ---------- */
+#pay{position:fixed;inset:0;z-index:19;display:none;overflow:hidden;cursor:pointer;color:#f4f7fb}
+#pay.on{display:block}
+#pay .pin{position:absolute;inset:-16px}
+#pay .pvig{position:absolute;inset:0;background:radial-gradient(70% 65% at 50% 42%,rgba(7,9,13,.8),rgba(3,4,7,.96));-webkit-backdrop-filter:blur(10px) saturate(.6);backdrop-filter:blur(10px) saturate(.6);opacity:0}
+.lite #pay .pvig{background:radial-gradient(70% 65% at 50% 42%,rgba(7,9,13,.88),rgba(3,4,7,.97))}
+#pgl{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#pay .pword{position:absolute;left:50%;top:calc(42% + 7px);transform:translate(-50%,-50%);display:flex;font-weight:800;font-family:'Space Grotesk',Inter,system-ui,sans-serif;line-height:.8;letter-spacing:-.03em;white-space:nowrap;color:transparent;-webkit-text-stroke:2px color-mix(in srgb,var(--pc) 70%,#fff);pointer-events:none}
+#pay .pword span{display:inline-block;opacity:0}
+#pay .pst{position:absolute;left:50%;top:calc(42% + 7px);width:var(--rs);height:var(--rs);margin:calc(var(--rs)/-2) 0 0 calc(var(--rs)/-2)}
+#pay .prg{width:100%;height:100%;overflow:visible}
+#pay .prg path,#pay .prg circle{fill:none}
+#pay .prg .trk path{stroke:rgba(255,255,255,.1);stroke-width:15}
+#pay .prg .lit path,#pay .prg .pcu{stroke-width:15}
+#pay .prg .glw{opacity:.85;filter:blur(9px)}
+#pay .prg .glw path{stroke-width:20}
+#pay .hud1,#pay .hud2{transform-box:view-box;transform-origin:50% 50%}
+#pay.on .hud1{animation:pspin 22s linear infinite}
+#pay.on .hud2{animation:pspin 30s linear infinite reverse}
+#pay .hud1 circle{stroke:rgba(255,255,255,.14);stroke-width:1}
+#pay .hud1 path{stroke:rgba(255,255,255,.22);stroke-width:1.2}
+#pay .hud1 .pq{stroke:var(--pci);stroke-width:2.4}
+#pay .hud2 circle{stroke:rgba(255,255,255,.2);stroke-width:1.4;stroke-dasharray:2 9}
+@keyframes pspin{to{transform:rotate(360deg)}}
+#pay .pcen{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;pointer-events:none}
+#pay .pci svg{width:calc(var(--rs)*.09);height:calc(var(--rs)*.09);fill:none;stroke:var(--pci);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;display:block;margin-bottom:4px}
+#pay .pnum{display:flex;height:1em;overflow:hidden;font:700 calc(var(--rs)*.25)/1 'Space Grotesk',Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+#pay .rl{display:block;height:1em;overflow:hidden}
+#pay .rl>span{display:block}
+#pay .rl b{display:block;height:1em;line-height:1em}
+#pay .pof{margin-top:6px;font-size:13px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:rgba(244,247,251,.72)}
+#pay .pof b{color:var(--pci)}
+#pay .ptx{position:absolute;left:16px;right:16px;top:calc(42% + 7px + var(--rs)/2 + 26px);text-align:center;padding:0 16px}
+#pay .ptx>div{opacity:0}
+#pay .pk1{font-size:12px;font-weight:700;letter-spacing:.24em;text-transform:uppercase;color:var(--pci)}
+#pay .pk2{margin-top:6px;font:700 clamp(30px,6vw,44px)/1.1 'Space Grotesk',Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+#pay .pk3{margin-top:6px;font-size:15px;color:rgba(244,247,251,.8)}
+#pay .pk4{display:inline-block;margin-top:14px;padding:5px 14px;border-radius:99px;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#07090d;background:linear-gradient(90deg,color-mix(in srgb,var(--p0) 62%,#fff),color-mix(in srgb,var(--pc) 62%,#fff))}
+#pay .pk4:empty{display:none}
+#pay .pskip{position:absolute;left:0;right:0;bottom:34px;margin:0;text-align:center;font-size:13px;color:rgba(244,247,251,.62);opacity:0}
+#pay.pstill .pvig,#pay.pstill .ptx>div{opacity:1}#pay.pstill .pword span{opacity:.18}#pay.pstill #pgl,#pay.pstill .pskip{display:none}
 .still .draw{stroke-dashoffset:0}
 </style>
 </head>
@@ -532,7 +633,7 @@ input[type=range]{width:100%;min-height:32px;padding:0;background:none;border:0;
 <div class="wrap">
 <header>
 <div class="brand"><i></i>Flowbook</div>
-<nav id="nav" style="display:none"><a href="#overview">Overview</a><a href="#money">Money</a><a href="#salaries">Salaries</a><a href="#businesses">Businesses</a><a href="#banks">Banks</a><a href="#contacts">Contacts</a><a href="#profile">Profile</a></nav>
+<nav id="nav" style="display:none"><a href="#overview">Overview</a><a href="#money">Money</a><a href="#salaries">Salaries</a><a href="#payments">Payments</a><a href="#businesses">Businesses</a><a href="#banks">Banks</a><a href="#contacts">Contacts</a><a href="#profile">Profile</a></nav>
 <div class="tools"><span class="status" id="st">Loading…</span><label class="status" for="cur" title="Used for cash entries and as the default for new accounts">Main currency</label><select id="cur" style="width:auto" title="Used for cash entries and as the default for new accounts"></select><button type="button" class="s" id="themeb" aria-label="Theme" title="Theme: colours, light or dark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1 0 1.7-.7 1.7-1.6 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11.5" r="1.3"/><circle cx="10.5" cy="7.5" r="1.3"/><circle cx="15.5" cy="8" r="1.3"/></svg><span>Theme</span></button><button class="s" id="lockb" hidden>Lock</button></div>
 </header>
 <main id="app" class="view"><p class="sub">Loading…</p></main>
@@ -618,7 +719,7 @@ let shown='';
 const fmt=(n,c)=>{const k=shown||cur;try{return new Intl.NumberFormat(undefined,{style:'currency',currency:k,currencyDisplay:NARROW.has(k)?'narrowSymbol':'symbol',maximumFractionDigits:c?0:2,notation:c?'compact':'standard'}).format(n)}catch(e){return (+n).toFixed(2)}};
 $('#cur').onchange=e=>{cur=e.target.value;try{localStorage.setItem('fb-cur',cur)}catch(x){}render()};
 const CATS_IN=['Salary','Bonus','Freelance','Sales','Services','Investment','Gift','Refund','Transfers in','Cash deposit','Other income'];
-const CATS_OUT=['Rent','Groceries','Dining','Food delivery','Transport','Utilities','Phone','Subscriptions','Health','Shopping','Fun','Travel','Education','ATM withdrawal','Bank fees','Transfers out','Supplies','Software','Payroll','Marketing','Taxes','Other expense'];
+const CATS_OUT=['Rent','Instalments','Groceries','Dining','Food delivery','Transport','Utilities','Phone','Subscriptions','Health','Shopping','Fun','Travel','Education','ATM withdrawal','Bank fees','Transfers out','Supplies','Software','Payroll','Marketing','Taxes','Other expense'];
 const COLORS=['#3ee6a8','#9ad7ff','#ffd27a','#ff9ec4','#b9f06a','#7ae0ff','#ffb27a'];
 const colorFor=s=>COLORS[[...String(s)].reduce((a,c)=>a+c.charCodeAt(0),0)%COLORS.length];
 const initials=s=>String(s||'?').trim().split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase()||'?';
@@ -650,7 +751,7 @@ async function dec(e){const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:ub
 
 /* ---------- data store: Claude db (private per person), else this browser ---------- */
 const MAIN=['tx','biz','contacts','companies'];
-const KINDS=[...MAIN,'salaries','banks','accounts','goals','budgets','profile'];
+const KINDS=[...MAIN,'salaries','payments','banks','accounts','goals','budgets','profile'];
 let S={},RAW={},loaded={},mode='',db=null,me=null,DEK=null,VAULT=null,vaultLoaded=false,phase='load',demo=false,lockMsg='',lastLock='';
 KINDS.forEach(k=>{S[k]=[];RAW[k]=[]});
 const cache=new Map(),migrating=new Set();
@@ -952,7 +1053,7 @@ function bankForm(b){form(b?'Edit bank':'Add a bank',[{k:'pick',t:'bankpick'},{k
 const isBOG=b=>!!b&&/bank\s*of\s*georgia|^\s*bog\s*$|საქართველოს\s*ბანკი/i.test(b.name||'');
 const UP='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
 const TICK='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-const CAT_C={Groceries:'#3ee6a8',Dining:'#ffb27a','Food delivery':'#ff9ec4',Transport:'#9ad7ff',Travel:'#7ae0ff','ATM withdrawal':'#ffd27a','Bank fees':'#ff6b5a','Transfers out':'#b9a4ff',Shopping:'#b9f06a',Health:'#6ff0c0',Fun:'#f6a3ff',Subscriptions:'#8fb3ff',Software:'#8fb3ff',Utilities:'#d6e07a',Phone:'#8fe3c8',Taxes:'#e0a77a',Education:'#a0e0b0',Rent:'#e0c080',Salary:'#3ee6a8','Transfers in':'#9ad7ff','Cash deposit':'#ffd27a',Refund:'#b9f06a',Investment:'#7ae0ff'};
+const CAT_C={Instalments:'#c9a7ff',Groceries:'#3ee6a8',Dining:'#ffb27a','Food delivery':'#ff9ec4',Transport:'#9ad7ff',Travel:'#7ae0ff','ATM withdrawal':'#ffd27a','Bank fees':'#ff6b5a','Transfers out':'#b9a4ff',Shopping:'#b9f06a',Health:'#6ff0c0',Fun:'#f6a3ff',Subscriptions:'#8fb3ff',Software:'#8fb3ff',Utilities:'#d6e07a',Phone:'#8fe3c8',Taxes:'#e0a77a',Education:'#a0e0b0',Rent:'#e0c080',Salary:'#3ee6a8','Transfers in':'#9ad7ff','Cash deposit':'#ffd27a',Refund:'#b9f06a',Investment:'#7ae0ff'};
 const catC=c=>CAT_C[c]||'#93aaa1';
 /* card networks tag every card payment with a merchant category code (MCC); these ranges turn it into a Flowbook category */
 const MCC_R=[[3000,3999,'Travel'],[4011,4011,'Transport'],[4111,4131,'Transport'],[4214,4214,'Shopping'],[4215,4215,'Food delivery'],[4411,4582,'Travel'],[4722,4723,'Travel'],[4784,4789,'Transport'],[4812,4815,'Phone'],[4816,4821,'Utilities'],[4829,4829,'Transfers out'],[4899,4899,'Subscriptions'],[4900,4900,'Utilities'],[5300,5300,'Groceries'],[5411,5411,'Groceries'],[5422,5499,'Groceries'],[5511,5599,'Transport'],[5734,5734,'Software'],[5811,5814,'Dining'],[5815,5818,'Subscriptions'],[5912,5912,'Health'],[5975,5976,'Health'],[5013,5999,'Shopping'],[6010,6011,'ATM withdrawal'],[6012,6012,'Bank fees'],[6050,6051,'Transfers out'],[6513,6513,'Rent'],[6540,6540,'Transfers out'],[7011,7033,'Travel'],[7210,7299,'Shopping'],[7311,7311,'Marketing'],[7372,7379,'Software'],[7512,7519,'Travel'],[7523,7549,'Transport'],[7800,7999,'Fun'],[8011,8099,'Health'],[8211,8299,'Education'],[8351,8351,'Education'],[9211,9402,'Taxes']];
@@ -1943,7 +2044,7 @@ const CMPD={
 const TDEF={accent:'#3ee6a8',dark:92,glow:60,glass:30,round:16,motion:1,sec:{},t:0};
 const TPRE=[['Classic',{accent:'#3ee6a8',dark:92,glow:60,glass:30}],['Ocean',{accent:'#4cc3ff',dark:88,glow:70,glass:34}],['Violet',{accent:'#a78bfa',dark:90,glow:65,glass:30}],['Sunset',{accent:'#ff8a5b',dark:86,glow:70,glass:30}],['Rose',{accent:'#ff7eb6',dark:89,glow:55,glass:30}],['Gold',{accent:'#f5c451',dark:96,glow:45,glass:24}],['Dusk',{accent:'#8fb3ff',dark:58,glow:45,glass:24}],['Paper',{accent:'#0f9d6b',dark:4,glow:30,glass:14}],['Sand',{accent:'#c4622d',dark:20,glow:40,glass:18}],['Sky',{accent:'#2f7de1',dark:12,glow:45,glass:18}]];
 const TSW=['#3ee6a8','#22c3b5','#4cc3ff','#2f7de1','#8fb3ff','#a78bfa','#ff7eb6','#ff6b5a','#ff8a5b','#f5c451','#b9f06a','#0f9d6b'];
-const SECS=[['overview','Overview'],['money','Money'],['salaries','Salaries'],['businesses','Businesses'],['banks','Banks'],['contacts','Contacts'],['profile','Profile']];
+const SECS=[['overview','Overview'],['money','Money'],['salaries','Salaries'],['payments','Payments'],['businesses','Businesses'],['banks','Banks'],['contacts','Contacts'],['profile','Profile']];
 const DPAL_D=DPAL.slice(),DPAL_L=['#257de0','#f47230','#00b894','#f2a600','#ee7fac','#008a17'],HEAT_D=HEAT.slice(),HEAT_L=['#eb9384','#da6d5d','#c04e3e','#9d3629','#78231a'];
 function thClean(t){t=t&&typeof t==='object'?t:{};const n=(v,a,b,d)=>{v=+v;return isFinite(v)?Math.max(a,Math.min(b,Math.round(v))):d},hx=v=>/^#[0-9a-f]{6}$/i.test(v||'')?String(v).toLowerCase():null,sec={};
   if(t.sec&&typeof t.sec==='object')SECS.forEach(([k])=>{const c=hx(t.sec[k]);if(c)sec[k]=c});
@@ -2044,12 +2145,379 @@ function goldMoment(o){
     const cd=hold.querySelector('.gcard');if(!cd)return;if(still)hold.innerHTML='';else{cd.classList.add('out');goldT.push(setTimeout(()=>{hold.innerHTML=''},560))}};
   hold.querySelector('.gcard').onclick=end;goldMoment.end=end;goldT.push(setTimeout(end,still?2800:3600))}
 addEventListener('keydown',e=>{if(e.key==='Escape'&&thGold&&goldMoment.end)goldMoment.end()});
+/* payment icons: 24px line drawings, drawn with the stroke colour */
+const PICS=[
+['car','Car','<path d="M5 16.5H3.8a.8.8 0 0 1-.8-.8V13a2 2 0 0 1 1.2-1.8l1.3-.6 1.7-3.1A2 2 0 0 1 8.9 6.5h6.2a2 2 0 0 1 1.7 1l1.7 3.1 1.3.6A2 2 0 0 1 21 13v2.7a.8.8 0 0 1-.8.8H19M9 16.5h6M5.4 10.6h13.2"/><circle cx="7" cy="16.5" r="2"/><circle cx="17" cy="16.5" r="2"/>'],
+['moto','Motorbike','<circle cx="5.5" cy="16" r="3"/><circle cx="18.5" cy="16" r="3"/><path d="M8.5 16h4.5l3.5-6h2.5M14.5 6.5H17l1.5 3.5M5.5 16l3-4.5h5.5"/>'],
+['bike','Bicycle','<circle cx="5.5" cy="16" r="3.5"/><circle cx="18.5" cy="16" r="3.5"/><path d="M5.5 16 9 9.5h6.5L18.5 16M9 9.5l3.5 6.5 3-6.5M7.5 6.5h3M15.5 9.5l-1-3h2"/>'],
+['bus','Transport','<rect x="4.5" y="3.5" width="15" height="15" rx="2.5"/><path d="M4.5 11.5h15M8 3.5v8M7.5 18.5V21M16.5 18.5V21"/><path d="M8 15h.01M16 15h.01"/>'],
+['fuel','Fuel','<path d="M4.5 21V5A1.5 1.5 0 0 1 6 3.5h7A1.5 1.5 0 0 1 14.5 5v16M3 21h13M7 7h5v4H7zM14.5 9.5h1.8a1.7 1.7 0 0 1 1.7 1.7v4.8a1.5 1.5 0 0 0 3 0V8.5l-3-3"/>'],
+['boat','Boat','<path d="M12 3v12.5M12 4.5l6.5 9.5H12M12 7.5 7 14h5"/><path d="M3 17.5h18l-2.4 3.5H5.4z"/>'],
+['house','House','<path d="M3.5 11 12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5.5h4V20"/>'],
+['flat','Apartment','<rect x="5" y="3.5" width="14" height="17" rx="1.5"/><path d="M9 7.5h1.5M13.5 7.5H15M9 11h1.5M13.5 11H15M9 14.5h1.5M13.5 14.5H15M10.5 20.5v-3h3v3"/>'],
+['key','Rent','<circle cx="8" cy="15.5" r="4"/><path d="M10.9 12.6 19.5 4M16 7.5l2.5 2.5M13.8 9.7l1.8 1.8"/>'],
+['sofa','Furniture','<path d="M5 11V8.5A2.5 2.5 0 0 1 7.5 6h9A2.5 2.5 0 0 1 19 8.5V11"/><path d="M3 12.5a1.5 1.5 0 0 1 3 0V14h12v-1.5a1.5 1.5 0 0 1 3 0V17a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17z"/><path d="M6 18.5V20M18 18.5V20"/>'],
+['washer','Appliance','<rect x="4.5" y="2.5" width="15" height="19" rx="2"/><circle cx="12" cy="13.5" r="4.5"/><path d="M4.5 6.5h15M8 4.5h.01M10.5 4.5h.01"/>'],
+['roller','Renovation','<rect x="4" y="3.5" width="14" height="5" rx="1.5"/><path d="M18 6h2v5h-8v3"/><rect x="10.5" y="14" width="3" height="7" rx="1"/>'],
+['hammer','Repairs','<path d="M13.5 8.5 4.2 17.8a1.8 1.8 0 0 0 2.5 2.5L16 11"/><path d="M11 6l3-2.5 6.5 6.5-2.5 3-2-.5-4.5-4.5z"/>'],
+['tree','Garden','<path d="M12 21v-6.5M12 16.5l-2.5-2M12 15l2-1.6"/><path d="M12 3a5 5 0 0 0-4.9 6A4.5 4.5 0 0 0 9 17.5h6A4.5 4.5 0 0 0 16.9 9 5 5 0 0 0 12 3z"/>'],
+['sun','Solar','<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>'],
+['phone','Phone','<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>'],
+['laptop','Laptop','<rect x="4.5" y="5" width="15" height="10.5" rx="1.5"/><path d="M2.5 18.5h19"/>'],
+['tv','TV','<rect x="2.5" y="5.5" width="19" height="12.5" rx="2"/><path d="M8 21h8M9 2.5l3 3 3-3"/>'],
+['headph','Headphones','<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3.5" y="14" width="4" height="6.5" rx="1.5"/><rect x="16.5" y="14" width="4" height="6.5" rx="1.5"/>'],
+['camera','Camera','<path d="M4.5 7.5h3L9 5h6l1.5 2.5h3A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18V9a1.5 1.5 0 0 1 1.5-1.5z"/><circle cx="12" cy="13" r="3.5"/>'],
+['game','Games','<path d="M7.5 7.5h9a4.5 4.5 0 0 1 4.4 3.6l.8 4.2a2.6 2.6 0 0 1-4.5 2.2l-1.7-2h-7l-1.7 2a2.6 2.6 0 0 1-4.5-2.2l.8-4.2a4.5 4.5 0 0 1 4.4-3.6z"/><path d="M7.5 10.5v3M6 12h3M15.5 11h.01M17.5 13h.01"/>'],
+['cap','Education','<path d="M2.5 9.5 12 5l9.5 4.5L12 14z"/><path d="M6.5 11.5V16c0 1.4 2.5 3 5.5 3s5.5-1.6 5.5-3v-4.5M21.5 9.5v5"/>'],
+['book','Course','<path d="M4.5 19.5v-14a2 2 0 0 1 2-2h12v14h-12a2 2 0 0 0-2 2 2 2 0 0 0 2 2h12v-4"/><path d="M9 7.5h6"/>'],
+['heart','Health','<path d="M12 20s-8.5-5.5-8.5-11A4.5 4.5 0 0 1 12 6.5 4.5 4.5 0 0 1 20.5 9c0 5.5-8.5 11-8.5 11z"/><path d="M3.8 12.5H8l1.5-2.5 2.5 5 1.5-2.5h6.7"/>'],
+['tooth','Dentist','<path d="M7.5 3.5c-2.5 0-4 2-4 4.5 0 2 .8 3.4 1.4 5 .6 1.8.8 4 1.4 6 .4 1.3 1.6 1.6 2.2.3.7-1.6.9-4.3 3.5-4.3s2.8 2.7 3.5 4.3c.6 1.3 1.8 1 2.2-.3.6-2 .8-4.2 1.4-6 .6-1.6 1.4-3 1.4-5 0-2.5-1.5-4.5-4-4.5-1.8 0-2.7 1-4.5 1s-2.7-1-4.5-1z"/>'],
+['pill','Medicine','<rect x="2.6" y="8.6" width="18.8" height="6.8" rx="3.4" transform="rotate(-45 12 12)"/><path d="m9.6 9.6 4.8 4.8"/>'],
+['baby','Kids','<path d="M3.5 10.5h12a6 6 0 0 1-12 0z"/><path d="M9.5 10.5V4.5a6 6 0 0 1 6 6M15.5 10.5 18 6h2.5"/><circle cx="6.5" cy="19.5" r="1.5"/><circle cx="12.5" cy="19.5" r="1.5"/>'],
+['paw','Pets','<path d="M12 12.5c-2.6 0-5 2.6-5 5 0 1.7 1.3 2.5 2.7 2.5 1 0 1.5-.5 2.3-.5s1.3.5 2.3.5c1.4 0 2.7-.8 2.7-2.5 0-2.4-2.4-5-5-5z"/><ellipse cx="5.8" cy="10.5" rx="1.6" ry="2.1"/><ellipse cx="9.4" cy="6.2" rx="1.6" ry="2.1"/><ellipse cx="14.6" cy="6.2" rx="1.6" ry="2.1"/><ellipse cx="18.2" cy="10.5" rx="1.6" ry="2.1"/>'],
+['plane','Travel','<path d="M12 2.5c.9 0 1.5.8 1.5 1.8v5.2l7 4.3v2l-7-2.2v4.1l2.2 1.6v1.7L12 20l-3.7 1.1v-1.7l2.2-1.6v-4.1l-7 2.2v-2l7-4.3V4.3c0-1 .6-1.8 1.5-1.8z"/>'],
+['ring','Wedding','<circle cx="12" cy="15" r="6"/><path d="M12 9 9.3 6.2 10.8 3.5h2.4l1.5 2.7z"/>'],
+['gift','Gifts','<rect x="3.5" y="8" width="17" height="4" rx="1"/><path d="M5 12v8.5h14V12M12 8v12.5"/><path d="M12 8c-1.5 0-4-.5-4-2.5a1.9 1.9 0 0 1 2-1.8c1.5 0 2 2.3 2 4.3zM12 8c1.5 0 4-.5 4-2.5a1.9 1.9 0 0 0-2-1.8c-1.5 0-2 2.3-2 4.3z"/>'],
+['bag','Shopping','<path d="M5 7.5h14l-1 13H6z"/><path d="M9 10V6.5a3 3 0 0 1 6 0V10"/>'],
+['shirt','Clothes','<path d="M8.5 3.5 4 6l-1.5 4.5 3 1.5v8.5h13V12l3-1.5L20 6l-4.5-2.5a3.5 3.5 0 0 1-7 0z"/>'],
+['gem','Jewellery','<path d="M6.5 4h11l4 5.5L12 21 2.5 9.5z"/><path d="M2.5 9.5h19M10 4 8.5 9.5 12 21l3.5-11.5L14 4"/>'],
+['card','Credit card','<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 9.5h19M6 15h4"/>'],
+['bank','Bank loan','<path d="M3 9 12 4l9 5M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>'],
+['note','Personal loan','<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.8"/><path d="M6 9.5h.01M18 14.5h.01"/>'],
+['piggy','Savings','<path d="M19 9.5c.6.7 1 1.5 1.1 2.5H21v3h-1.3a6 6 0 0 1-1.7 2l.5 2.5H16l-.4-1.4a8.6 8.6 0 0 1-4.2 0L11 19.5H8.5l.4-2.4A5.8 5.8 0 0 1 6 12c0-3.3 3.1-6 7-6 1.4 0 2.7.3 3.8.9L19 5.5z"/><path d="M6 11c-1.5 0-2.5-.8-2.5-2M15.5 11h.01M11 8.5h3"/>'],
+['shield','Insurance','<path d="M12 3 5 6v5.5c0 4.5 3 7.6 7 9.5 4-1.9 7-5 7-9.5V6z"/><path d="m9 12 2 2 4-4"/>'],
+['tax','Taxes','<path d="M6 2.5h12v19l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5-2 1.5z"/><path d="M9 7.5h6M9 11h6M9 14.5h4"/>'],
+['biz','Business','<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8.5 7V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5V7M3 12.5h18"/>'],
+['bolt','Electricity','<path d="M13 2.5 5 13.5h6l-1 8 8-11h-6z"/>'],
+['wifi','Internet','<path d="M2.5 9a14 14 0 0 1 19 0M5.5 12.5a9.5 9.5 0 0 1 13 0M8.5 16a5 5 0 0 1 7 0"/><path d="M12 19.5h.01"/>'],
+['gym','Gym','<path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/>'],
+['music','Subscriptions','<path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>'],
+['star','Other','<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>']
+];
+/* ---------- payments: loans and instalments paid on a set day; each payment moves the colour one step ---------- */
+const PIC={};PICS.forEach(x=>PIC[x[0]]=x);
+const picSvg=k=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+(PIC[k]||PIC.star)[2]+'</svg>';
+const ICK='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+const PGRAD=[['Ember to mint','#ff4d6d','#2ee6a6'],['Sunrise','#ff5e3a','#ffd23f'],['Aurora','#7b5cff','#2ee6d6'],['Berry','#ff3ea5','#7c83ff'],['Ocean','#2f6bff','#5ef0ff'],['Lava','#ff2e63','#ffa41b'],['Lime','#00b4ff','#b6f23a'],['Royal','#c13cff','#ffcf4a']];
+const pGr=p=>PGRAD[+p.g]||PGRAD[0],PCC=new Map();
+/* colours blend in OKLCH, so the steps look even from the first payment to the last */
+function pMix(a,b,f){const k=a+b+f.toFixed(4);let o=PCC.get(k);if(o)return o;const A=tLch(a),B=tLch(b);let dh=B[2]-A[2];if(dh>180)dh-=360;if(dh<-180)dh+=360;o=tFrom(A[0]+(B[0]-A[0])*f,A[1]+(B[1]-A[1])*f,A[2]+dh*f);PCC.set(k,o);return o}
+const pColAt=(p,k,n)=>{const g=pGr(p);return pMix(g[1],g[2],Math.max(0,Math.min(1,k/n)))};
+const pInk=c=>THV?tFit(c,tNeed([THV.pan,THV.bg,THV.surf],4.5),THV.light?-1:1):c;
+const r2=v=>Math.round(v*100)/100;
+const payCur=p=>{const a=p.accountId&&S.accounts.find(x=>x.id===p.accountId);return a&&a.currency||p.currency||cur};
+/* the schedule: a fixed monthly amount if one was typed, otherwise worked out from the amount, the number of payments and the yearly interest */
+function paySched(p){
+  const n=Math.min(600,Math.max(1,Math.round(+p.count)||1)),P=Math.max(0,+p.principal||0),r=Math.max(0,+p.rate||0)/1200,fixed=+p.monthly>0;
+  const pmt=r2(fixed?+p.monthly:P>0?(r?P*r/(1-Math.pow(1+r,-n)):P/n):0),rows=[];let B=P;
+  for(let k=1;k<=n;k++){const m=addM(p.start||ym(today()),k-1);let amt=pmt,int=0;
+    if(!fixed&&P>0){int=r2(B*r);let pri=r2(amt-int);if(k===n){pri=B;amt=r2(B+int)}B=Math.max(0,r2(B-pri))}
+    rows.push({k,m,due:dueDate(p,m),amt,int})}
+  const total=r2(rows.reduce((a,x)=>a+x.amt,0));
+  return {n,pmt,rows,total,interest:P>0?Math.max(0,r2(total-P)):null}}
+function payState(p){
+  const o=paySched(p),n=o.n,pre=Math.min(n,Math.max(0,Math.round(+p.pre)||0)),got={};
+  S.tx.forEach(t=>{if(t.paymentId===p.id&&t.n>=1&&t.n<=n&&!got[t.n])got[t.n]=t});
+  const paid=k=>k<=pre||!!got[k];let cnt=0,next=0,left=0;
+  o.rows.forEach(x=>{if(paid(x.k))cnt++;else{left+=x.amt;if(!next)next=x.k}});
+  return Object.assign(o,{pre,got,paid,cnt,next,left:r2(left),done:cnt>=n,col:pColAt(p,cnt,n)})}
+function payDue(p,st){
+  if(st.done)return {cls:'pos',txt:'Paid off. Every payment is done.'};
+  const x=st.rows[st.next-1],c=payCur(p),d=dayDiff(x.due,today());
+  if(d>1)return {cls:'',txt:'Next: '+fmtC(x.amt,c)+' on '+fDate(x.due)+', in '+d+' days'};
+  if(d===1)return {cls:'due',txt:'Due tomorrow: '+fmtC(x.amt,c)};
+  if(d===0)return {cls:'due',txt:'Due today: '+fmtC(x.amt,c)};
+  return {cls:'neg',txt:'Not marked yet. It was due '+fDate(x.due)}}
+/* an arc clockwise from the top; a full turn draws a circle */
+function pArc(r,a1,a2){if(a2-a1>6.28)return 'M0 '+(-r)+'A'+r+' '+r+' 0 1 1 0 '+r+'A'+r+' '+r+' 0 1 1 0 '+(-r);const P=a=>(r*Math.sin(a)).toFixed(2)+' '+(-r*Math.cos(a)).toFixed(2);return 'M'+P(a1)+'A'+r+' '+r+' 0 '+(a2-a1>Math.PI?1:0)+' 1 '+P(a2)}
+/* segments of a ring: one per payment, or a group of payments when there are many */
+function pSegs(n,max,gapMax){const S2=Math.min(n,max),gap=S2>1?Math.min(gapMax,Math.PI*2/S2*.28):0,o=[];
+  for(let s=0;s<S2;s++){const k1=Math.floor(s*n/S2)+1,k2=Math.floor((s+1)*n/S2);o.push({s,k1,k2,a1:s/S2*Math.PI*2+gap/2,a2:(s+1)/S2*Math.PI*2-gap/2})}return o}
+function payRing(p,st){let h='';
+  pSegs(st.n,40,.07).forEach(g=>{let all=true;for(let k=g.k1;k<=g.k2;k++)if(!st.paid(k)){all=false;break}h+='<path d="'+pArc(42,g.a1,g.a2)+'" '+(all?'stroke="'+pColAt(p,g.k2,st.n)+'"':'class="trk"')+'/>'});
+  return '<svg viewBox="-50 -50 100 100" aria-hidden="true">'+h+'</svg>'}
+/* the colour journey: the whole gradient, with the part still to pay dimmed */
+function pJourney(p,st){const g=pGr(p),f=st.cnt/st.n;return '<div class="pjour" style="--f:'+(f*100).toFixed(2)+'%" title="'+esc(g[0])+'"><i style="background:linear-gradient(90deg,'+[0,.25,.5,.75,1].map(x=>pMix(g[1],g[2],x)).join(',')+')"></i><b></b></div>'}
+function pSchedule(p,st){const c=payCur(p),t=today(),ir=+p.rate>0&&st.interest!=null&&!(+p.monthly>0);
+  return '<div class="scroll psch"><table class="stack"><thead><tr><th>#</th><th>Month</th><th class="num">Amount</th>'+(ir?'<th class="num">Interest</th>':'')+'<th>Status</th><th></th></tr></thead><tbody>'+
+  st.rows.map(x=>{const g=st.got[x.k],pd=st.paid(x.k),d=dayDiff(x.due,t),s=g?'Paid '+fDate(g.date):pd?'Paid before Flowbook':d<0?'Not marked, was due '+fDate(x.due):'Due '+fDate(x.due);
+    return '<tr class="'+(pd?'ppd':d<0?'pod':'')+'"><td data-l="#" style="white-space:nowrap"><i class="pdot" style="background:'+(pd?pColAt(p,x.k,st.n):'transparent')+'"></i>'+x.k+'</td><td data-l="Month" style="white-space:nowrap">'+esc(mName(x.m))+'</td><td data-l="Amount" class="num">'+esc(fmtC(g?+g.amount||0:x.amt,g?txCur(g):c))+'</td>'+(ir?'<td data-l="Interest" class="num">'+esc(fmtC(x.int,c))+'</td>':'')+'<td data-l="Status">'+esc(s)+'</td><td>'+(g?'<button class="s" data-edit="'+esc(g.id)+'">Edit</button>':'')+'</td></tr>'}).join('')+'</tbody></table></div>'}
+function pCard(p){
+  const st=payState(p),c=payCur(p),acc=S.accounts.find(a=>a.id===p.accountId),due=payDue(p,st),x=st.next&&st.rows[st.next-1],open=!!(view.sched&&view.sched[p.id]),pct=Math.floor(st.cnt/st.n*100),last=st.rows[st.n-1];
+  return '<div class="panel pcard'+(st.done?' pfin':'')+(open?' wide':'')+'" style="--pc:'+st.col+';--pci:'+pInk(st.col)+'">'+
+    '<div class="ph"><div class="pring" data-pring="'+esc(p.id)+'">'+payRing(p,st)+'<span class="pico">'+picSvg(p.icon)+'</span></div>'+
+    '<div class="pm"><div class="n">'+esc(p.name)+'</div><div class="pamt"><b>'+esc(fmtC(st.pmt,c))+'</b> a month · day '+(Math.round(+p.payDay)||1)+'</div>'+
+    '<div class="m">'+(p.lender?esc(p.lender)+' · ':'')+(acc?'from '+accWhere(acc):'<span class="cash">Paid by hand (cash)</span>')+'</div></div>'+
+    '</div>'+
+    pJourney(p,st)+
+    '<div class="pprog"><span><b>'+st.cnt+'</b> of '+st.n+' paid</span><span class="pp">'+pct+'%</span></div>'+
+    '<div class="m">'+(st.done?esc(fmtC(st.total,c))+' paid in all':esc(fmtC(st.left,c))+' left · last payment '+esc(mName(last.m)))+(+p.rate>0?' · '+esc(String(+p.rate))+'% a year'+(st.interest!=null?', '+esc(fmtC(st.interest,c))+' interest':''):st.interest===0?' · no interest':'')+'</div>'+
+    '<div class="stat '+due.cls+'">'+esc(due.txt)+'</div>'+
+    '<div class="bar2" style="margin:12px 0 0">'+(x?'<button class="p pbtn" data-paynow="'+esc(p.id)+'">'+ICK+'Mark '+esc(mLabel(x.m))+' paid</button>':'')+'<button data-sched="'+esc(p.id)+'" aria-expanded="'+open+'">Schedule</button><button class="icb" data-editpay="'+esc(p.id)+'" title="Edit" aria-label="Edit '+esc(p.name)+'">'+IC.pen+'</button></div>'+
+    (open?pSchedule(p,st):'')+'</div>'}
+const sumCur=list=>{const m={};list.forEach(([v,c])=>{m[c]=(m[c]||0)+v});const e=Object.entries(m).filter(([,v])=>Math.abs(v)>=.005);return e.length?e.map(([c,v])=>fmtC(v,c)).join(' + '):fmtC(0)};
+function vPayments(){
+  const head='<h1>Payments</h1><p class="sub">Loans and instalments you pay on a set day. Mark each one paid when it goes out, and its colour moves one step from your first payment toward your last.</p><div class="bar2"><button class="p" data-newpay>+ New payment</button></div>';
+  if(!S.payments.length)return head+'<div class="panel pempty"><div class="pei">'+['car','house','phone','cap','plane','ring'].map(k=>'<span>'+picSvg(k)+'</span>').join('')+'</div><div style="flex:1;min-width:220px"><h2 style="margin:0 0 4px">No payments yet</h2><p class="m" style="margin:0">Add a loan, or anything you pay in parts: a car, a phone, a course. Pick an icon and colours, then mark each month paid.</p></div></div>';
+  const cm=ym(today()),L=S.payments.map(p=>({p,st:payState(p)})),run=L.filter(o=>!o.st.done);
+  const now=L.map(o=>({o,x:o.st.rows.find(r=>r.m===cm)})).filter(z=>z.x),nowPaid=now.filter(z=>z.o.st.paid(z.x.k)).length;
+  const nx=run.map(o=>({o,x:o.st.rows[o.st.next-1]})).sort((a,b)=>a.x.due.localeCompare(b.x.due))[0];
+  const end=run.map(o=>o.st.rows[o.st.n-1].m).sort().pop();
+  const tile=(k,v,s)=>'<div class="panel"><span class="m">'+k+'</span><b>'+v+'</b><span class="m">'+s+'</span></div>';
+  const sum='<div class="psum">'+tile('Due in '+esc(mLong(cm)),esc(sumCur(now.map(z=>[z.x.amt,payCur(z.o.p)]))),now.length?nowPaid+' of '+now.length+' marked paid':'Nothing due this month')+
+    tile('Left to pay',esc(sumCur(run.map(o=>[o.st.left,payCur(o.p)]))),run.length+' payment'+(run.length===1?'':'s')+' running')+
+    tile('Next payment',nx?esc(nx.o.p.name):'None',nx?esc(fDate(nx.x.due))+' · '+esc(fmtC(nx.x.amt,payCur(nx.o.p))):'Everything is paid off')+
+    tile('Debt free',end?esc(mLong(end)):'Now',end?'When the last payment goes out':'Every payment is done')+'</div>';
+  const order=L.filter(o=>!o.st.done).concat(L.filter(o=>o.st.done));
+  return head+sum+'<div class="pays">'+order.map(o=>pCard(o.p)).join('')+'</div>'}
+/* on the overview: what is due this month, with one tap to mark it */
+function payStrip(){
+  if(!S.payments.length)return '';
+  const cm=ym(today()),L=S.payments.map(p=>{const st=payState(p);return {p,st,x:st.next&&st.rows[st.next-1]}}).filter(o=>o.x);
+  const now=L.filter(o=>o.x.m<=cm).sort((a,b)=>a.x.due.localeCompare(b.x.due)),nx=L.filter(o=>o.x.m>cm).sort((a,b)=>a.x.due.localeCompare(b.x.due))[0];
+  const row=o=>{const c=payCur(o.p),d=dayDiff(o.x.due,today());return '<div class="prow" style="--pc:'+o.st.col+';--pci:'+pInk(o.st.col)+'"><span class="pring sm" data-pring="'+esc(o.p.id)+'">'+payRing(o.p,o.st)+'<span class="pico">'+picSvg(o.p.icon)+'</span></span><div class="pm"><b>'+esc(o.p.name)+'</b><div class="m">'+esc(fmtC(o.x.amt,c))+' · '+(d<0?'was due '+fDate(o.x.due):d===0?'due today':d===1?'due tomorrow':'due '+fDate(o.x.due))+' · '+o.st.cnt+' of '+o.st.n+' paid</div></div><button class="p pbtn" data-paynow="'+esc(o.p.id)+'">'+ICK+'Mark paid</button></div>'};
+  return '<div class="panel pstrip"><div class="psh"><h2>Payments</h2><a href="#payments">See all</a></div>'+(now.length?now.slice(0,4).map(row).join(''):'<p class="m" style="margin:0">Every payment for '+esc(mLong(cm))+' is marked paid.'+(nx?' Next: '+esc(nx.p.name)+' on '+esc(fDate(nx.x.due))+'.':'')+'</p>')+'</div>'}
+/* marking a payment paid: one tap logs it from the chosen card, then the moment plays */
+function payNow(id){
+  const p=S.payments.find(x=>x.id===id);if(!p||PM.on)return;
+  const b4=payState(p);if(!b4.next)return;
+  const x=b4.rows[b4.next-1],t={id:uid(),type:'out',amount:x.amt,date:today(),category:p.category||'Instalments',note:p.name+' · payment '+x.k+' of '+b4.n,scope:'',contactId:'',accountId:p.accountId||'',paymentId:p.id,n:x.k,forMonth:x.m};
+  if(!p.accountId)t.currency=payCur(p);
+  put('tx',stampCur(t));
+  payMoment(p,b4,payState(p),x,t)}
+/* undo from the toast: the payment goes back to not paid */
+async function unpay(p,x,t){S.tx=S.tx.filter(y=>y.id!==t.id);render();try{if(mode==='db')await col('tx').doc(t.id).delete();else await saveLocal()}catch(e){setSt('Delete failed')}toast(p.name+': payment '+x.k+' is not marked paid any more.',()=>put('tx',t))}
+/* the form: icon, amounts, interest, dates, the card it is paid from, and colours, with a live preview */
+function payForm(p){
+  const f=$('#fm'),edit=!!p;$('#ov').classList.add('dock');f.className='side payf';f.onclick=null;f.oninput=null;f.onchange=null;f.dataset.card='';
+  const v=Object.assign({name:'',icon:'car',lender:'',principal:'',count:12,rate:'',monthly:'',start:ym(today()),payDay:Math.min(28,+today().slice(8,10)),accountId:(S.accounts.find(isCard)||S.accounts[0]||{}).id||'',pre:0,g:0,category:'Instalments',notes:''},p||{});
+  let autoName=!edit,autoPre=!edit;
+  const months=[];for(let i=-120;i<=24;i++)months.push(addM(ym(today()),i));
+  if(!months.includes(v.start))months.unshift(v.start);
+  const opt=(a,b,sel)=>'<option value="'+esc(a)+'"'+(String(sel)===String(a)?' selected':'')+'>'+esc(b)+'</option>';
+  const num=(id,l,val,extra)=>'<label class="f"><span>'+l+'</span><input id="pf-'+id+'" type="number" '+extra+' value="'+esc(val)+'"></label>';
+  f.innerHTML='<div class="ih ppv" id="pf-pv"></div><div class="ib">'+
+    '<div class="f"><span>What is it for? <b id="pf-icn">'+esc((PIC[v.icon]||PIC.star)[1])+'</b></span><div class="pics" role="radiogroup" aria-label="Icon">'+PICS.map(([k,l])=>'<button type="button" class="pic'+(k===v.icon?' on':'')+'" data-pic="'+k+'" role="radio" aria-checked="'+(k===v.icon)+'" aria-label="'+esc(l)+'" title="'+esc(l)+'">'+picSvg(k)+'</button>').join('')+'</div></div>'+
+    '<label class="f"><span>Name *</span><input id="pf-name" maxlength="60" value="'+esc(v.name)+'"></label>'+
+    '<label class="f"><span>Who you pay</span><input id="pf-lender" maxlength="60" placeholder="A bank, a shop or a dealer" value="'+esc(v.lender)+'"></label>'+
+    '<div class="g2">'+num('principal','Price or loan amount',v.principal,'step="0.01" min="0" inputmode="decimal"')+num('count','Number of payments *',v.count,'step="1" min="1" max="600" inputmode="numeric"')+'</div>'+
+    '<div class="g2">'+num('rate','Interest a year (%)',v.rate,'step="0.01" min="0" max="100" inputmode="decimal" placeholder="0"')+num('monthly','Monthly payment',v.monthly,'step="0.01" min="0" inputmode="decimal"')+'</div>'+
+    '<p class="m pcalc" id="pf-calc"></p>'+
+    '<div class="g2"><label class="f"><span>First payment</span><select id="pf-start">'+months.map(m=>opt(m,mName(m),v.start)).join('')+'</select></label>'+num('payDay','Pay day *',v.payDay,'step="1" min="1" max="31" inputmode="numeric"')+'</div>'+
+    '<label class="f"><span>Paid from (bank and card)</span><select id="pf-accountId">'+opt('','Cash: paid by hand',v.accountId)+S.accounts.map(a=>opt(a.id,accLabel(a),v.accountId)).join('')+'</select></label>'+
+    num('pre','Payments already made',v.pre,'step="1" min="0" inputmode="numeric"')+'<p class="m pfh" id="pf-preh"></p>'+
+    '<div class="f"><span>Colours, from the first payment to the last</span><div class="pgr" role="radiogroup" aria-label="Colours">'+PGRAD.map((g,i)=>'<button type="button" class="pg'+(i===+v.g?' on':'')+'" data-pg="'+i+'" role="radio" aria-checked="'+(i===+v.g)+'" title="'+esc(g[0])+'" aria-label="'+esc(g[0])+'" style="background:linear-gradient(90deg,'+[0,.5,1].map(t=>pMix(g[1],g[2],t)).join(',')+')"></button>').join('')+'</div></div>'+
+    '<label class="f"><span>Category in Money</span><select id="pf-category">'+CATS_OUT.map(cn=>opt(cn,cn,v.category)).join('')+'</select></label>'+
+    '<label class="f"><span>Notes</span><textarea id="pf-notes" rows="2">'+esc(v.notes)+'</textarea></label><p class="err" id="pf-err"></p></div>'+
+    '<div class="if">'+(edit?'<button type="button" class="o" id="pf-del">Delete</button>':'')+'<span class="sp"></span><button type="button" id="fcan">Cancel</button><button class="p" id="fsave">Save</button></div>';
+  const $f=id=>$('#pf-'+id),cnt=()=>Math.min(600,Math.max(1,Math.round(+$f('count').value)||1));
+  const rd=()=>{['name','lender','principal','count','rate','monthly','start','payDay','accountId','pre','category','notes'].forEach(k=>{v[k]=$f(k).value});v.name=v.name.trim()};
+  const upd=()=>{rd();
+    const o=Object.assign({},v,{count:cnt(),payDay:Math.min(31,Math.max(1,Math.round(+v.payDay)||1))}),sc=paySched(o),c=payCur(o),ok=sc.pmt>0;
+    if(autoPre){const ap=Math.min(sc.n,sc.rows.filter(r=>r.m<ym(today())).length);$f('pre').value=ap;v.pre=ap}
+    const pre=Math.min(sc.n,Math.max(0,Math.round(+v.pre)||0)),col=pColAt(o,pre,sc.n);
+    $f('monthly').placeholder=ok&&!(+v.monthly>0)?sc.pmt.toFixed(2):'';
+    $f('calc').textContent=ok?fmtC(sc.pmt,c)+' a month × '+sc.n+' = '+fmtC(sc.total,c)+(sc.interest==null?'':sc.interest>0?', of which '+fmtC(sc.interest,c)+' is interest.':', no interest.'):'Enter the price or loan amount, or the monthly payment.';
+    $f('preh').textContent=pre>0?pre+' payment'+(pre===1?' is':'s are')+' counted as paid, up to '+mName(sc.rows[pre-1].m)+'. They are not added to Money.':'A new loan? Leave this at 0.';
+    $f('pv').innerHTML='<div class="pring" style="--pc:'+col+';--pci:'+pInk(col)+'">'+payRing(o,{n:sc.n,paid:k=>k<=pre})+'<span class="pico">'+picSvg(v.icon)+'</span></div><div class="pm"><h2>'+esc(v.name||(edit?'Payment':'New payment'))+'</h2><p class="m">'+(ok?esc(fmtC(sc.pmt,c))+' a month · '+sc.n+' payment'+(sc.n===1?'':'s')+(v.lender?' · '+esc(v.lender):''):'Fill in the amounts below')+'</p></div>'};
+  f.oninput=e=>{if(e.target.id==='pf-name')autoName=false;if(e.target.id==='pf-pre')autoPre=false;upd()};f.onchange=upd;
+  f.onclick=e=>{const b=e.target.closest('button');if(!b)return;
+    if(b.dataset.pic){v.icon=b.dataset.pic;f.querySelectorAll('[data-pic]').forEach(x=>{const on=x===b;x.classList.toggle('on',on);x.setAttribute('aria-checked',on)});$f('icn').textContent=PIC[v.icon][1];if(autoName||!$f('name').value.trim()){$f('name').value=PIC[v.icon][1];autoName=true}upd()}
+    else if(b.dataset.pg){v.g=+b.dataset.pg;f.querySelectorAll('[data-pg]').forEach(x=>{const on=x===b;x.classList.toggle('on',on);x.setAttribute('aria-checked',on)});upd()}
+    else if(b.id==='fcan')closeOv();
+    else if(b.id==='pf-del'){closeOv();del('payments',p.id)}};
+  f.onsubmit=e=>{e.preventDefault();rd();const err=m=>{$f('err').textContent=m};
+    const n=Math.round(+v.count),pd=Math.round(+v.payDay),P=+v.principal||0,M=+v.monthly||0,R=+v.rate||0,pre=Math.round(+v.pre)||0;
+    if(!v.name){err('Give it a name.');$f('name').focus();return}
+    if(!(n>=1&&n<=600)){err('The number of payments must be from 1 to 600.');$f('count').focus();return}
+    if(P<0||M<0||R<0||R>100){err('Amounts cannot be negative, and interest must be from 0 to 100%.');return}
+    if(!(P>0||M>0)){err('Enter the price or loan amount, or the monthly payment.');$f('principal').focus();return}
+    if(!(pd>=1&&pd<=31)){err('Pay day must be a day of the month, from 1 to 31.');$f('payDay').focus();return}
+    if(pre<0||pre>n){err('Payments already made must be from 0 to '+n+'.');$f('pre').focus();return}
+    const o={id:edit?p.id:uid(),name:v.name,icon:v.icon,lender:v.lender.trim(),principal:P>0?r2(P):'',count:n,rate:R>0?R:'',monthly:M>0?r2(M):'',start:v.start,payDay:pd,accountId:v.accountId,pre,g:+v.g||0,category:v.category,notes:v.notes.trim()};
+    if(!o.accountId)o.currency=(edit&&p.currency)||cur;
+    put('payments',o);closeOv()};
+  upd();$('#ov').classList.add('on');if(matchMedia('(pointer:fine)').matches)$f('name').focus()}
+/* ---------- the payment moment: the payment locks into its ring ----------
+   a dark stage; the ring replays every payment so far in its colour; energy gathers and runs round to the
+   new segment; impact: flash, a split-colour shockwave, light rays and a burst of sparks and glass shards
+   drawn on the GPU; PAID slams in; the counter rolls; then the ring flies back into its card */
+const PM={on:false,g:undefined,an:[],tm:[]};
+function pmEl(){
+  let el=$('#pay');if(el)return el;
+  el=document.createElement('div');el.id='pay';el.setAttribute('aria-hidden','true');
+  el.innerHTML='<div class="pin"><div class="pvig"></div><canvas id="pgl"></canvas><div class="pword"></div><div class="pst"><svg class="prg" viewBox="-200 -200 400 400"></svg><div class="pcen"><span class="pci"></span><div class="pnum"></div><div class="pof"></div></div></div><div class="ptx"><div class="pk1"></div><div class="pk2"></div><div class="pk3"></div><div class="pk4"></div></div><p class="pskip"></p></div>';
+  const sr=document.createElement('div');sr.id='paysr';sr.className='sr';sr.setAttribute('role','status');
+  document.body.append(el,sr);
+  el.addEventListener('click',()=>{if(PM.skip)PM.skip()});
+  addEventListener('keydown',e=>{if(e.key==='Escape'&&PM.on&&PM.skip)PM.skip()});
+  return el}
+function pmGL(){
+  if(PM.g!==undefined)return PM.g;PM.g=null;
+  const cv=$('#pgl');let g=null;try{g=cv.getContext('webgl',{alpha:true,premultipliedAlpha:true,antialias:false,depth:false,stencil:false})}catch(e){}
+  if(!g)return null;
+  const hd='#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n';
+  const VQ='attribute vec2 q;void main(){gl_Position=vec4(q,0.,1.);}';
+  const FL=hd+`uniform vec2 O;uniform float RR,T,TI,K,A,CA,BIG,H;uniform vec3 C0,C1;
+  float hs(vec2 q){vec3 p3=fract(vec3(q.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
+  void main(){vec2 q=gl_FragCoord.xy-O;float d=length(q),an=atan(q.y,q.x),dr=(d-RR)/RR;
+    vec3 cc=mix(C0,C1,clamp(TI*2.5,0.,1.)),col=cc*exp(-dr*dr*30.)*(.1+.25*K)+cc*.045*smoothstep(RR*1.05,0.,d);
+    if(TI<0.){
+      float sp=sin(an*4.+log(max(d,1.))*10.-T*16.),m=smoothstep(RR*3.,RR*1.1,d)*smoothstep(RR*.85,RR*1.12,d);
+      col+=C1*pow(max(sp,0.),8.)*m*K*.65;
+      if(CA>-50.){float da=mod(an-CA+12.5664,6.2832),tail=exp(-da*3.2)*exp(-pow((d-RR)/(RR*.04),2.));
+        vec2 hp=vec2(cos(CA),sin(CA))*RR;float hd2=dot(q-hp,q-hp)/(RR*RR);
+        col+=(C1*tail*1.1+vec3(1.)*exp(-hd2*420.)*1.4+C1*exp(-hd2*40.)*.5)*K;}
+    }else{
+      float fl=exp(-TI*8.)*(1.+.5*BIG);
+      col+=vec3(1.,.97,.92)*fl*(.6*exp(-d/(RR*1.25))+.22);
+      float sp=H*(.95+.3*BIG),w=RR+TI*sp,wd=7.+TI*60.,f=exp(-TI*(1.7-.45*BIG));
+      float wr=exp(-pow((d-w-8.)/wd,2.)),wg=exp(-pow((d-w)/wd,2.)),wb=exp(-pow((d-w+8.)/wd,2.));
+      col+=(vec3(wr*.95,wg*.55,wb*.95)+C1*wg*.85)*f*.7;
+      float t2=max(0.,TI-.14),w2=RR+t2*sp*.55,g2=exp(-pow((d-w2)/(6.+t2*34.),2.))*exp(-t2*2.3)*step(.14,TI);
+      col+=C0*g2*.6;
+      float ray=pow(max(0.,sin(an*9.+TI*1.4)),26.)+.7*pow(max(0.,sin(an*13.-TI*.9+1.7)),34.);
+      col+=C1*ray*smoothstep(RR*.95,RR*1.3,d)*exp(-max(0.,d-RR)/(RR*1.7))*exp(-TI*(1.15-.35*BIG))*.8;
+    }
+    col+=(hs(gl_FragCoord.xy+fract(T)*97.)-.5)*.03*max(col.r,max(col.g,col.b));
+    col*=A;gl_FragColor=vec4(col,clamp(max(col.r,max(col.g,col.b)),0.,1.));}`;
+  const VP=hd+`attribute vec4 a,b;uniform vec2 R,O;uniform float RR,TI,DPR;uniform vec3 C0,C1;varying vec3 vc;varying float va,vt,vk;
+  void main(){float t=TI-b.w;if(t<0.||t>b.x){gl_Position=vec4(-2.,-2.,0.,1.);gl_PointSize=0.;return;}
+    float u=t/b.x,dg=b.y>1.5?1.1:2.6;vec2 sp=O+vec2(cos(a.x),sin(a.x))*RR,v=vec2(cos(a.y),sin(a.y))*a.z;
+    vec2 p=sp+v*(1.-exp(-dg*t))/dg+vec2(0.,b.y>1.5?24.*DPR*t:-80.*DPR*t*t);
+    gl_Position=vec4(p/R*2.-1.,0.,1.);
+    gl_PointSize=a.w*DPR*(b.y>.5&&b.y<1.5?1.:1.-u*.55);
+    vc=mix(C0,C1,smoothstep(0.,.6,u+fract(a.x*7.13+a.y*3.7)*.45));
+    va=(1.-u)*(1.-u)*(b.y>1.5?.85:1.);vt=a.y+b.z*t;vk=b.y;}`;
+  const FP=hd+`varying vec3 vc;varying float va,vt,vk;
+  void main(){vec2 u=gl_PointCoord-.5;
+    if(vk>.5&&vk<1.5){float c=cos(vt),s=sin(vt);u=vec2(c*u.x-s*u.y,s*u.x+c*u.y);
+      if(u.y<-.3||abs(u.x)*1.6+u.y>.3)discard;
+      vec3 c3=mix(vc,vec3(1.),u.x>0.?.55:.15);gl_FragColor=vec4(c3*va,va);}
+    else{float d=length(u),al=smoothstep(.5,0.,d),core=smoothstep(.17,0.,d);gl_FragColor=vec4((vc*al*.9+vec3(1.)*core)*va,al*va);}}`;
+  const sh=(t,s)=>{const x=g.createShader(t);g.shaderSource(x,s);g.compileShader(x);if(!g.getShaderParameter(x,g.COMPILE_STATUS))throw new Error(g.getShaderInfoLog(x)||'shader');return x};
+  const mk=(vs,fs)=>{const p=g.createProgram();g.attachShader(p,sh(g.VERTEX_SHADER,vs));g.attachShader(p,sh(g.FRAGMENT_SHADER,fs));g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))throw new Error(g.getProgramInfoLog(p)||'link');return p};
+  try{
+    const pl=mk(VQ,FL),pp=mk(VP,FP),qb=g.createBuffer(),pb=g.createBuffer();
+    g.bindBuffer(g.ARRAY_BUFFER,qb);g.bufferData(g.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),g.STATIC_DRAW);
+    const U=(p,n)=>g.getUniformLocation(p,n),L={};['O','RR','T','TI','K','A','CA','BIG','H','C0','C1'].forEach(n=>L[n]=U(pl,n));const P={};['R','O','RR','TI','DPR','C0','C1'].forEach(n=>P[n]=U(pp,n));
+    PM.g={g,cv,pl,pp,qb,pb,L,P,lq:g.getAttribLocation(pl,'q'),la:g.getAttribLocation(pp,'a'),lb:g.getAttribLocation(pp,'b'),np:0};
+  }catch(e){PM.g=null}
+  return PM.g}
+/* sparks, glass shards and slow embers; angles in GL space (anticlockwise from the right) */
+function pmParts(segA,half,dpr,big,sc){
+  const L=[],R=Math.random,add=(...v)=>L.push(...v);
+  const burst=(n,ring,del)=>{for(let i=0;i<n;i++){const sa=ring?R()*6.2832:segA+(R()*2-1)*half,r=R(),ty=r<.62?0:r<.82?1:2,out=sa+(R()*2-1)*(ty===2?1.7:1.1)+(R()<.1?Math.PI:0);
+    const z=Math.max(.65,sc);
+    if(ty===0)add(sa,out,(260+R()*900)*dpr*sc,(2+R()*3.5)*z,.55+R()*.75,0,0,del+R()*.05);
+    else if(ty===1)add(sa,out,(150+R()*480)*dpr*sc,(9+R()*10)*z,.9+R()*.8,1,(R()<.5?-1:1)*(2+R()*8),del+R()*.05);
+    else add(sa,out,(30+R()*150)*dpr*sc,(3+R()*3.5)*z,1.4+R()*1.2,2,0,del+.05+R()*.5)}};
+  burst(1300,false,0);
+  if(big>=1)burst(700,true,.28);
+  if(big>=2){burst(1300,true,.62);burst(1100,true,.98)}
+  return new Float32Array(L)}
+const pmRgb=h=>tRgb(h).map(v=>v/255),$e0=(el,q)=>el.querySelector(q);
+function payMoment(p,b4,st,x,t){
+  const el=pmEl(),n=st.n,c=payCur(p),final=st.done,frac=v=>v/n,ms=[.25,.5,.75].find(m=>frac(b4.cnt)<m&&frac(st.cnt)>=m),first=st.cnt===1&&!b4.cnt;
+  const big=final?2:ms?1:0,c0=final?pGr(p)[1]:b4.col,c1=final?pGr(p)[2]:st.col,ink=tFit(st.col,[['#07090d',4.5]],1);
+  PM.on=true;$('#toast').classList.remove('on');PM.an.forEach(a=>a.cancel());PM.an=[];PM.tm.forEach(clearTimeout);PM.tm=[];
+  const rs=Math.round(Math.min(innerWidth*.72,innerHeight*.46,400));
+  el.style.setProperty('--rs',rs+'px');el.style.setProperty('--pc',st.col);el.style.setProperty('--p0',b4.col);el.style.setProperty('--pci',ink);
+  /* the ring: track, the payments already made (they light up in order), the new one, and two turning guide rings */
+  const segs=pSegs(n,72,.05),R0=150,cs=segs.find(g=>x.k>=g.k1&&x.k<=g.k2),done=g=>{for(let k=g.k1;k<=g.k2;k++)if(!b4.paid(k))return false;return true};
+  const fb=cs?(()=>{let a=0;for(let k=cs.k1;k<=cs.k2;k++)if(b4.paid(k))a++;return a/(cs.k2-cs.k1+1)})():0,fa=cs?(()=>{let a=0;for(let k=cs.k1;k<=cs.k2;k++)if(st.paid(k))a++;return a/(cs.k2-cs.k1+1)})():1;
+  let trk='',lit='',glow='',tick='';
+  segs.forEach(g=>{const d=pArc(R0,g.a1,g.a2);trk+='<path d="'+d+'"/>';if(g!==cs&&done(g)){const cl=pColAt(p,g.k2,n);lit+='<path class="sg" d="'+d+'" stroke="'+cl+'"/>';glow+='<path d="'+d+'" stroke="'+cl+'"/>'}
+    if(segs.length<=72)tick+='<path d="M'+(176*Math.sin(g.a1)).toFixed(1)+' '+(-176*Math.cos(g.a1)).toFixed(1)+'L'+(184*Math.sin(g.a1)).toFixed(1)+' '+(-184*Math.cos(g.a1)).toFixed(1)+'"/>'});
+  const q4=[0,1,2,3].map(i=>{const a=i*Math.PI/2;return '<path class="pq" d="M'+(168*Math.sin(a)).toFixed(1)+' '+(-168*Math.cos(a)).toFixed(1)+'L'+(192*Math.sin(a)).toFixed(1)+' '+(-192*Math.cos(a)).toFixed(1)+'"/>'}).join('');
+  const cd=cs?pArc(R0,cs.a1,cs.a2):'',clen=cs?R0*(cs.a2-cs.a1):0,ccol=pColAt(p,cs?cs.k2:n,n);
+  el.querySelector('.prg').innerHTML='<g class="hud1"><circle r="180"/>'+tick+q4+'</g><g class="hud2"><circle r="124"/></g><g class="trk">'+trk+'</g><g class="glw">'+glow+'</g><g class="lit">'+lit+'</g>'+
+    (cs?'<path class="pcu" d="'+cd+'" stroke="'+ccol+'" style="stroke-dasharray:'+clen.toFixed(1)+' 9999;stroke-dashoffset:'+(clen*(1-fb)).toFixed(1)+'"/>':'');
+  el.querySelector('.pci').innerHTML=picSvg(p.icon);
+  /* the counter: one reel per digit; the last digit spins a full turn before it lands */
+  const from=String(b4.cnt),to=String(st.cnt),len=Math.max(from.length,to.length),A=from.padStart(len,' '),B=to.padStart(len,' ');let reel='';
+  for(let i=0;i<len;i++){const s=A[i],e=B[i],seq=[s];if(s!==e||i===len-1){if(s===' '){seq.push(e)}else{let d=+s;const spin=i===len-1?10:0,steps=((+e-d+10)%10)+spin;for(let j=0;j<steps;j++){d=(d+1)%10;seq.push(String(d))}}}
+    reel+='<span class="rl"><span>'+seq.map(ch=>'<b>'+(ch===' '?'&#8199;':ch)+'</b>').join('')+'</span></span>'}
+  el.querySelector('.pnum').innerHTML=reel;
+  const pct0=Math.floor(frac(b4.cnt)*100),pct1=Math.floor(frac(st.cnt)*100);
+  el.querySelector('.pof').innerHTML='of '+n+' · <b>'+pct0+'%</b>';
+  const word=final?'PAID OFF':'PAID',W=el.querySelector('.pword');W.style.fontSize='min('+Math.round(124/word.length)+'vw,'+Math.round(176/word.length)+'vh)';
+  W.innerHTML=[...word].map(ch=>'<span>'+(ch===' '?'&nbsp;':ch)+'</span>').join('');
+  el.querySelector('.pk1').textContent='Payment '+x.k+' of '+n;
+  el.querySelector('.pk2').textContent='−'+fmtC(x.amt,c);
+  el.querySelector('.pk3').textContent=final?'Paid off · '+fmtC(st.total,c)+' paid in all':(n-st.cnt)+' to go · '+fmtC(st.left,c)+' left · last payment '+mName(st.rows[n-1].m);
+  el.querySelector('.pk4').textContent=final?'Debt free':ms===.5?'Halfway there':ms===.25?'A quarter done':ms===.75?'Three quarters done':first?'First payment':'';
+  $('#paysr').textContent=p.name+': payment '+x.k+' of '+n+' marked paid. '+(final?'It is paid off.':(n-st.cnt)+' to go.');
+  $e0(el,'.pskip').textContent=matchMedia('(pointer:coarse)').matches?'Tap to skip':'Click or press Esc to skip';
+  el.classList.remove('pstill','pout');el.classList.add('on');
+  const close=()=>{if(!PM.on)return;PM.on=false;PM.skip=null;cancelAnimationFrame(PM.raf);PM.an.forEach(a=>a.cancel());PM.an=[];PM.tm.forEach(clearTimeout);PM.tm=[];el.classList.remove('on','pstill','pout');
+    const tg=document.querySelector('[data-pring="'+p.id+'"]');if(tg){tg.classList.remove('land');void tg.offsetWidth;tg.classList.add('land');setTimeout(()=>tg.classList.remove('land'),1000)}
+    toast(p.name+': payment '+x.k+' of '+n+' marked paid.',()=>unpay(p,x,t))};
+  /* without motion: the finished state, held for a moment */
+  if(still){el.classList.add('pstill');const cp=el.querySelector('.pcu');if(cp)cp.style.strokeDashoffset=(clen*(1-fa)).toFixed(1);
+    el.querySelectorAll('.rl>span').forEach(s=>{s.style.transform='translateY(-'+(s.children.length-1)+'em)'});el.querySelector('.pof b').textContent=pct1+'%';
+    PM.skip=close;PM.tm.push(setTimeout(close,2600));return}
+  const an=(e,k,o)=>{if(!e)return null;const a=e.animate(k,Object.assign({fill:'both'},o));PM.an.push(a);return a},$e=s=>el.querySelector(s),at=(ms,f)=>PM.tm.push(setTimeout(f,ms));
+  const IMP=final?1050:950,HOLD=final?IMP+3100:big?IMP+2250:IMP+1850,vib=v=>{try{if(navigator.vibrate&&matchMedia('(pointer:coarse)').matches)navigator.vibrate(v)}catch(e){}};
+  /* stage in, ring in, the journey so far lights up in order */
+  an($e('.pvig'),[{opacity:0},{opacity:1}],{duration:280,easing:'ease-out'});
+  an($e('.pst'),[{transform:'scale(.55) rotate(-38deg)',opacity:0,filter:'blur(14px)'},{transform:'none',opacity:1,filter:'blur(0)'}],{duration:640,easing:'cubic-bezier(.16,1,.3,1)'});
+  const sg=[...el.querySelectorAll('.lit .sg')],gl2=$e('.glw'),stg=Math.min(16,430/Math.max(1,sg.length));
+  sg.forEach((s,i)=>an(s,[{opacity:0,strokeWidth:3},{opacity:1,strokeWidth:22,offset:.5},{opacity:1,strokeWidth:15}],{duration:340,delay:120+i*stg,easing:'ease-out'}));
+  an(gl2,[{opacity:0},{opacity:.85}],{duration:500,delay:200});
+  /* anticipation: the ring draws in a little while energy runs round to the new segment */
+  an($e('.pst'),[{transform:'none'},{transform:'scale(.965)'}],{duration:IMP-640,delay:640,easing:'cubic-bezier(.5,0,.75,0)'});
+  const cp=$e('.pcu');if(cp)an(cp,[{strokeDashoffset:clen*(1-fb),stroke:'#ffffff',strokeWidth:15},{strokeDashoffset:clen*(1-fa),stroke:'#ffffff',strokeWidth:15}],{duration:420,delay:IMP-430,easing:'cubic-bezier(.6,0,.4,1)'});
+  an($e('.pnum'),[{transform:'scale(1)'},{transform:'scale(.94)'}],{duration:IMP-500,delay:500,easing:'ease-in'});
+  /* impact */
+  at(IMP,()=>{vib([16,40,26]);
+    if(cp)an(cp,[{stroke:'#ffffff',strokeWidth:30},{stroke:ccol,strokeWidth:15}],{duration:520,easing:'cubic-bezier(.2,.8,.2,1)'});
+    an($e('.pst'),[{transform:'scale(.965)'},{transform:'scale(1.09)',offset:.32},{transform:'scale(.99)',offset:.7},{transform:'none'}],{duration:700,easing:'ease-out'});
+    an($e('.pin'),[{transform:'none'},{transform:'translate(-8px,5px)'},{transform:'translate(7px,-6px)'},{transform:'translate(-5px,4px)'},{transform:'translate(3px,-2px)'},{transform:'translate(-1px,1px)'},{transform:'none'}],{duration:big?420:320,easing:'linear',fill:'none'});
+    an($e('.pnum'),[{transform:'scale(.94)',textShadow:'7px 0 #ff2a6d,-7px 0 #2de2e6'},{transform:'scale(1.06)',offset:.3},{transform:'none',textShadow:'0 0 transparent,0 0 transparent'}],{duration:620,easing:'ease-out'});
+    el.querySelectorAll('.rl>span').forEach((s,i,all)=>{const k=s.children.length-1;if(k)an(s,[{transform:'translateY(0)',filter:'blur(0)'},{filter:'blur(1.6px)',offset:.4},{transform:'translateY(-'+k+'em)',filter:'blur(0)'}],{duration:i===all.length-1?900:560,easing:'cubic-bezier(.2,.75,.25,1.12)'})});
+    const pb=$e('.pof b'),t0=performance.now(),pr=()=>{const k=Math.min(1,(performance.now()-t0)/800);pb.textContent=Math.round(pct0+(pct1-pct0)*(1-Math.pow(1-k,3)))+'%';if(k<1&&PM.on)requestAnimationFrame(pr)};requestAnimationFrame(pr);
+    [...W.children].forEach((s,i)=>an(s,[{opacity:0,transform:'scale(2.6)',filter:'blur(16px)'},{opacity:.18,transform:'none',filter:'blur(0)'}],{duration:560,delay:i*55,easing:'cubic-bezier(.2,.9,.25,1)'}));
+    an(W,[{transform:'translate(-50%,-50%) scale(1)'},{transform:'translate(-50%,-50%) scale(1.07)'}],{duration:HOLD-IMP+400,easing:'linear'});
+    an(gl2,[{opacity:1},{opacity:.85}],{duration:700,easing:'ease-out'});
+    if(final)sg.concat(cp?[cp]:[]).forEach((s,i)=>an(s,[{strokeWidth:15,stroke:s.getAttribute('stroke')},{strokeWidth:26,stroke:'#ffffff',offset:.3},{strokeWidth:15,stroke:s.getAttribute('stroke')}],{duration:420,delay:250+i*(700/Math.max(1,sg.length)),iterations:2,fill:'none'}));
+    an($e('.pk1'),[{opacity:0,transform:'translateY(12px)',letterSpacing:'.5em'},{opacity:1,transform:'none',letterSpacing:'.24em'}],{duration:560,delay:170,easing:'cubic-bezier(.16,1,.3,1)'});
+    an($e('.pk2'),[{opacity:1,clipPath:'inset(0 100% 0 0)'},{opacity:1,clipPath:'inset(0 0 0 0)'}],{duration:520,delay:300,easing:'cubic-bezier(.65,0,.35,1)'});
+    an($e('.pk3'),[{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'none'}],{duration:480,delay:480,easing:'ease-out'});
+    if($e('.pk4').textContent)an($e('.pk4'),[{opacity:0,transform:'scale(.6)'},{opacity:1,transform:'scale(1.08)',offset:.6},{opacity:1,transform:'none'}],{duration:620,delay:700,easing:'ease-out'});
+    an($e('.pskip'),[{opacity:0},{opacity:.6}],{duration:400,delay:900})});
+  /* the GPU light: halo, charge spiral and comet, flash, shockwaves, rays and particles */
+  const G=pmGL(),cv=$e('#pgl'),dpr=Math.min(devicePixelRatio||1,1.5),T0=performance.now();let exitAt=0;
+  if(G){const g=G.g,cr=cv.getBoundingClientRect();cv.width=Math.round(cr.width*dpr);cv.height=Math.round(cr.height*dpr);
+    const sr=$e('.pst').getBoundingClientRect(),O=[(sr.left+sr.width/2-cr.left)*dpr,cv.height-(sr.top+sr.height/2-cr.top)*dpr],RR=rs/400*R0*dpr,th=cs?(cs.a1+cs.a2)/2:0,segA=Math.PI/2-th,half=cs?(cs.a2-cs.a1)/2:.1;
+    const parts=pmParts(segA,half,dpr,big,rs/400);G.np=parts.length/8;g.bindBuffer(g.ARRAY_BUFFER,G.pb);g.bufferData(g.ARRAY_BUFFER,parts,g.STATIC_DRAW);
+    const C0=pmRgb(c0),C1=pmRgb(c1);
+    const draw=()=>{const now=performance.now(),tt=(now-T0)/1000,ti=tt-IMP/1000,ch=Math.max(0,Math.min(1,(tt-.35)/(IMP/1000-.35))),K=ti<0?ch*ch*(3-2*ch):Math.exp(-ti*3);
+      let A=Math.min(1,tt/.25);if(exitAt)A*=Math.max(0,1-(now-exitAt)/420);
+      const cw=ti<0&&tt>.4?Math.PI/2-th*Math.min(1,Math.max(0,(tt-.4)/(IMP/1000-.42))):-99;
+      g.viewport(0,0,cv.width,cv.height);g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT);g.enable(g.BLEND);g.blendFunc(g.ONE,g.ONE);
+      g.useProgram(G.pl);g.bindBuffer(g.ARRAY_BUFFER,G.qb);g.enableVertexAttribArray(G.lq);g.vertexAttribPointer(G.lq,2,g.FLOAT,false,0,0);
+      g.uniform2f(G.L.O,O[0],O[1]);g.uniform1f(G.L.RR,RR);g.uniform1f(G.L.T,tt);g.uniform1f(G.L.TI,ti);g.uniform1f(G.L.K,K);g.uniform1f(G.L.A,A);g.uniform1f(G.L.CA,cw);g.uniform1f(G.L.BIG,big);g.uniform1f(G.L.H,cv.height);g.uniform3fv(G.L.C0,C0);g.uniform3fv(G.L.C1,C1);
+      g.drawArrays(g.TRIANGLES,0,3);g.disableVertexAttribArray(G.lq);
+      if(ti>=0&&A>0){g.useProgram(G.pp);g.bindBuffer(g.ARRAY_BUFFER,G.pb);g.enableVertexAttribArray(G.la);g.enableVertexAttribArray(G.lb);g.vertexAttribPointer(G.la,4,g.FLOAT,false,32,0);g.vertexAttribPointer(G.lb,4,g.FLOAT,false,32,16);
+        g.uniform2f(G.P.R,cv.width,cv.height);g.uniform2f(G.P.O,O[0],O[1]);g.uniform1f(G.P.RR,RR);g.uniform1f(G.P.TI,ti);g.uniform1f(G.P.DPR,dpr);g.uniform3fv(G.P.C0,C0);g.uniform3fv(G.P.C1,C1);
+        g.drawArrays(g.POINTS,0,G.np);g.disableVertexAttribArray(G.la);g.disableVertexAttribArray(G.lb)}
+      if(PM.on)PM.raf=requestAnimationFrame(draw)};
+    PM.raf=requestAnimationFrame(draw)}
+  /* out: the ring flies back into its card, the stage fades */
+  const exit=fast=>{if(exitAt)return;exitAt=performance.now();PM.tm.forEach(clearTimeout);PM.tm=[];el.classList.add('pout');
+    const st2=$e('.pst'),tg=document.querySelector('[data-pring="'+p.id+'"]'),a=st2.getBoundingClientRect(),b=tg&&tg.getBoundingClientRect(),vis=b&&b.width&&b.bottom>0&&b.top<innerHeight,d=fast?380:640;
+    const tr=vis?'translate('+Math.round(b.left+b.width/2-a.left-a.width/2)+'px,'+Math.round(b.top+b.height/2-a.top-a.height/2)+'px) scale('+(b.width/a.width).toFixed(3)+')':'scale(.6)';
+    an(st2,[{transform:'none',opacity:1},{transform:tr,opacity:vis?.9:0}],{duration:d,easing:'cubic-bezier(.65,0,.25,1)'});
+    ['.pvig','.ptx','.pword','.pskip'].forEach(s=>an($e(s),[{opacity:getComputedStyle($e(s)).opacity},{opacity:0}],{duration:d*.7,easing:'ease-in'}));
+    PM.tm.push(setTimeout(close,d+20))};
+  PM.skip=()=>exit(true);at(HOLD,()=>exit(false))}
 function vOverview(){
   const d=D(),P=dashData(),p=P.l,cs=P.cs,first=(prof().fullName||'').split(' ')[0];DASH.P=p.length?P:null;
   const yr=byMonth(p),best=yr.reduce((a,b)=>(b.i-b.o)>(a.i-a.o)?b:a,yr[0]);
   return '<h1>'+(p.length?(first?esc(first)+', you':'You')+' kept '+esc(fmt(yr.reduce((a,x)=>a+x.i-x.o,0)))+' in the last 12 months':'Your money, flowing')+'</h1><p class="sub">Personal books. '+(p.length?'Best month: '+mLabel(best.k)+', '+esc(fmt(best.i-best.o))+' kept.':'Nothing logged yet. Start by logging your salary, or fill in your profile.')+'</p>'+
   '<div class="bar2"><button class="p" data-new="salary">+ Log salary</button><button data-new="in">+ Income</button><button data-new="out">+ Expense</button></div>'+
-  salStrip()+curChips(cs)+(p.length?dashHTML(P):dEmpty())+
+  salStrip()+payStrip()+curChips(cs)+(p.length?dashHTML(P):dEmpty())+
   '<div class="grid2"><div class="panel"><h2>Recent activity</h2>'+txTable(d.tx.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date))).slice(0,8),true)+'</div><div class="panel"><h2>Your businesses</h2>'+(d.biz.length?d.biz.map(b=>{const l0=d.tx.filter(t=>t.scope===b.id),bc=curList(l0)[0]||cur,l=l0.filter(t=>txCur(t)===bc),n=sum(l,'in')-sum(l,'out');return '<div class="person card" data-biz="'+esc(b.id)+'" tabindex="0"><div class="av" style="background:'+colorFor(b.name)+'">'+esc(initials(b.name))+'</div><div><b>'+esc(b.name)+'</b><div class="m">'+esc(b.industry||'Business')+'</div></div><span class="num '+(n>=0?'pos':'neg')+'">'+esc(fmtC(n,bc))+'</span></div>'}).join(''):'<p class="empty">No businesses yet.</p>')+'<button style="margin-top:12px" data-newbiz>+ Create a business</button></div></div>'+demoNote();
 }
 function vMoney(){
@@ -2148,7 +2616,7 @@ function render(){
   const entering=DASH.tab!==view.tab;DASH.tab=view.tab;DASH.enter=entering;if(entering)DASH.prev={};app.classList.toggle('view',entering);
   const a=document.activeElement,fid=a&&a.id==='q'?a.selectionStart:null,keep=a&&a!==document.body&&app.contains(a)?(a.id?'#'+a.id:['data-dmv','data-dm','data-tbl','data-dir','data-cmp','data-oc'].filter(k=>a.hasAttribute(k)).map(k=>'['+k+'="'+a.getAttribute(k)+'"]')[0]):null;
   document.querySelectorAll('#nav a').forEach(x=>x.classList.toggle('on',x.getAttribute('href')==='#'+view.tab));
-  app.innerHTML=view.tab==='money'?vMoney():view.tab==='businesses'?vBiz():view.tab==='contacts'?vContacts():view.tab==='profile'?vProfile():view.tab==='banks'?vBanks():view.tab==='salaries'?vSalaries():vOverview();
+  app.innerHTML=view.tab==='money'?vMoney():view.tab==='businesses'?vBiz():view.tab==='contacts'?vContacts():view.tab==='profile'?vProfile():view.tab==='banks'?vBanks():view.tab==='salaries'?vSalaries():view.tab==='payments'?vPayments():vOverview();
   const ch=$('#ch');
   if(ch)flow(ch,(view.tab==='businesses'?D().tx.filter(t=>t.scope===view.biz):D().tx.filter(t=>!t.scope)).filter(t=>txCur(t)===(shown||cur)));
   if(view.tab==='overview')dashDraw();else aurora(0);
@@ -2156,7 +2624,7 @@ function render(){
   if(fid!==null){const q=$('#q');if(q){q.focus();q.setSelectionRange(fid,fid)}}
   else if(keep){const n=app.querySelector(keep);if(n&&n.focus)n.focus({preventScroll:true})}
 }
-const TABS=['overview','money','salaries','businesses','banks','contacts','profile'];
+const TABS=['overview','money','salaries','payments','businesses','banks','contacts','profile'];
 function go(t){view.tab=t;if(location.hash!=='#'+t)location.hash=t;render()}
 function route(){const h=location.hash.slice(1);const t=TABS.includes(h)?h:'overview';if(t!==view.tab){view.tab=t;view.q='';view.ib='';if(t!=='businesses')view.biz='';if(t!=='contacts')view.com=''}render()}
 addEventListener('hashchange',route);
@@ -2166,7 +2634,7 @@ $('#app').addEventListener('click',e=>{
   if(e.target.id==='forgot'){const r=$('#reset');r.hidden=!r.hidden;if(!r.hidden)$('#rd').focus();return}
   if(phase!=='app')return;
   const sec0=e.target.closest('#dash>[data-card]'),cid=sec0?sec0.dataset.card:'';
-  if(g('data-edit')){DASH.edit=!DASH.edit;render();return}
+  if((x=g('data-edit'))&&!x.dataset.edit){DASH.edit=!DASH.edit;render();return}
   if(g('data-addc')){galOpen();return}
   if(g('data-reset')){resetCards();return}
   if(g('data-now')){view.dm=ym(today());render();return}
@@ -2180,6 +2648,10 @@ $('#app').addEventListener('click',e=>{
   if(cid&&(x=g('data-dir'))){const v=x.dataset.dir;setCard(cid,c=>{c.o=Object.assign({},c.o,{dir:v})},1);return}
   if(x=g('data-dmv')){const P=DASH.P;if(P){const m=P.months[P.months.indexOf(P.dm)-(+x.dataset.dmv)];if(m){view.dm=m;render()}}return}
   if(x=g('data-dm')){const C=cid&&cardById(cid),m=x.dataset.dm;if(C&&C.mm)setCard(cid,c=>{c.mm=m},1);else{view.dm=m;render()}return}
+  if(x=g('data-paynow')){payNow(x.dataset.paynow);return}
+  if(g('data-newpay')){payForm();return}
+  if(x=g('data-editpay')){const p=S.payments.find(y=>y.id===x.dataset.editpay);if(p)payForm(p);return}
+  if(x=g('data-sched')){view.sched=view.sched||{};view.sched[x.dataset.sched]=!view.sched[x.dataset.sched];render();return}
   if(x=g('data-new')){const ty=x.dataset.new;ty==='salary'?pickSal():txForm(null,{type:ty,scope:x.dataset.scope||''})}
   else if(x=g('data-logsal')){const sl=S.salaries.find(y=>y.id===x.dataset.logsal);if(sl)logSal(sl,x.dataset.month)}
   else if(g('data-newsal'))salForm();
