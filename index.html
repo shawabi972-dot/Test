@@ -843,6 +843,159 @@ html.vtk::view-transition-new(root){animation:.48s cubic-bezier(0,0,.2,1) both v
 .ptl button{flex:none}
 .if svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;margin-right:6px;vertical-align:-3px}
 .still .draw{stroke-dashoffset:0}
+/* ---------- the entry sheet ---------- */
+#ov form.qe{position:relative;width:min(980px,100%);padding:0;display:flex;flex-direction:column;max-height:94vh;max-height:94dvh;overflow:hidden}
+.qeh{display:flex;align-items:center;gap:10px;padding:16px 20px 8px}
+.qeh h2{margin:0;flex:1;overflow-wrap:anywhere}
+.qbk{flex:none;font-size:13px;font-weight:600;padding:5px 11px;border-radius:99px;background:color-mix(in srgb,var(--acc) 14%,transparent);border:1px solid color-mix(in srgb,var(--acc) 30%,transparent);max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qx{flex:none}.qx svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.qeb{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:6px 20px 16px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.12fr);gap:0 28px;align-items:start}
+.qL{position:sticky;top:0;display:flex;flex-direction:column;gap:12px;z-index:1}
+.qR{display:flex;flex-direction:column;gap:16px;padding-top:2px}
+.qlab{display:flex;align-items:center;gap:6px;min-height:28px;font-size:13px;font-weight:600;color:var(--mute);margin-bottom:6px}
+.qlab b{color:var(--ink);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qall{margin-left:auto;flex:none;min-height:28px;padding:0 12px;font-size:13px;border-radius:99px}
+/* money out or money in */
+.qtg{position:relative;display:grid;grid-template-columns:1fr 1fr;padding:4px;border-radius:14px;background:color-mix(in srgb,var(--ink) 6%,transparent);border:1px solid var(--line)}
+.qtg button{position:relative;z-index:1;border:0;background:none;min-height:40px;font-weight:600;color:var(--mute);transition:color .3s}
+.qtg button:hover{background:none;color:var(--ink)}
+.qtg button[aria-checked=true]{color:var(--ink)}
+.qtg i{position:absolute;top:4px;bottom:4px;left:4px;width:calc(50% - 4px);border-radius:10px;background:color-mix(in srgb,var(--out) 26%,var(--surf));box-shadow:0 3px 12px -5px color-mix(in srgb,var(--out) 70%,transparent);transition:transform .4s cubic-bezier(.2,.9,.25,1.15),background .4s,box-shadow .4s}
+.qtg[data-t=in] i{transform:translateX(100%);background:color-mix(in srgb,var(--in) 26%,var(--surf));box-shadow:0 3px 12px -5px color-mix(in srgb,var(--in) 70%,transparent)}
+/* the amount */
+.qam{--tc:var(--out);position:relative;text-align:center;padding:14px 10px 10px;border-radius:22px;outline:none;background:radial-gradient(80% 100% at 50% 0%,color-mix(in srgb,var(--tc) 16%,transparent),transparent 75%);border:1px solid color-mix(in srgb,var(--tc) 24%,var(--line));transition:background .4s,border-color .4s}
+.qam[data-t=in]{--tc:var(--in)}
+.qam:focus-visible{box-shadow:0 0 0 2px color-mix(in srgb,var(--net) 55%,transparent)}
+.qexp{min-height:21px;color:var(--mute);font-size:15px;font-variant-numeric:tabular-nums;letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qbig{display:inline-flex;align-items:baseline;gap:3px;max-width:100%;font:700 74px/1.06 'Space Grotesk',Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.025em;white-space:nowrap;color:color-mix(in srgb,var(--tc) 58%,var(--ink))}
+.qsym{font-size:.5em;opacity:.8;margin-right:3px;align-self:center}
+.qnum{border-radius:.12em;padding:0 .04em;transition:background .2s,box-shadow .2s}
+.qnum span{display:inline-block}
+.qnum span.pp{animation:qpop .32s cubic-bezier(.2,.9,.3,1.35)}
+@keyframes qpop{from{transform:translateY(42%) scale(.5);opacity:0;filter:blur(3px)}}
+.qcar{align-self:center;width:3px;height:.7em;margin-left:2px;border-radius:2px;background:currentColor;opacity:.7;animation:qblink 1.05s steps(1) infinite}
+@keyframes qblink{50%{opacity:0}}
+.qam.fresh .qnum{background:color-mix(in srgb,var(--acc) 22%,transparent);box-shadow:0 0 0 .05em color-mix(in srgb,var(--acc) 22%,transparent)}
+.qam.fresh .qcar{display:none}
+.qam.zero .qnum,.qam.zero .qsym{opacity:.42}
+.qam.no{animation:qno .34s ease-out}
+@keyframes qno{20%,60%{transform:translateX(-6px)}40%,80%{transform:translateX(6px)}}
+.qsub{min-height:19px;margin-top:2px;font-size:13px;color:var(--mute)}
+/* amounts you often use */
+.qqk{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+.qqk:empty{display:none}
+.qchip{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 13px;border-radius:99px;font-size:14px;font-weight:600;flex:none;max-width:100%}
+.qchip.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 16%,transparent)}
+.qchip svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.qchip.got svg{stroke:var(--in)}
+/* the keypad */
+.qpad{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.qk{min-height:56px;padding:0;border-radius:16px;font:600 25px/1 'Space Grotesk',Inter,system-ui,sans-serif;background:color-mix(in srgb,var(--ink) 6%,transparent);border:1px solid var(--line);color:var(--ink);transition:transform .09s ease-out,background .15s;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.qk:hover{background:color-mix(in srgb,var(--ink) 11%,transparent)}
+.qk.op{color:var(--acc-ink);background:color-mix(in srgb,var(--acc) 11%,transparent)}
+.qk.op:hover{background:color-mix(in srgb,var(--acc) 18%,transparent)}
+.qk:active{transform:scale(.93);background:color-mix(in srgb,var(--acc) 26%,transparent)}
+.qk.hit{animation:qhit .3s ease-out}
+@keyframes qhit{0%{transform:scale(.9);background:color-mix(in srgb,var(--acc) 30%,transparent)}}
+.qk{display:grid;place-items:center}
+.qk svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+/* categories */
+.qcat{position:relative;display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:4px}
+.qc{display:flex;flex-direction:column;align-items:center;gap:5px;padding:7px 3px;border-radius:14px;border:1px solid transparent;background:none;min-height:0;white-space:normal;transition:background .2s,border-color .2s}
+.qc span{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;background:color-mix(in srgb,var(--cc) 20%,transparent);transition:transform .3s cubic-bezier(.2,.9,.3,1.4),box-shadow .3s}
+.qc svg{width:21px;height:21px;fill:none;stroke:var(--cci);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.qc b{font-weight:500;font-size:12px;line-height:1.2;text-align:center;color:var(--mute);hyphens:auto;overflow-wrap:anywhere}
+.qc:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.qc.on{background:color-mix(in srgb,var(--cc) 13%,transparent);border-color:color-mix(in srgb,var(--cc) 55%,transparent)}
+.qc.on span{transform:scale(1.08);box-shadow:0 0 0 2px var(--surf),0 0 0 4px color-mix(in srgb,var(--cc) 80%,transparent)}
+.qc.on b{color:var(--ink);font-weight:600}
+.qmo{display:flex;flex-wrap:wrap;gap:6px}
+/* the date wheel */
+.qdw{position:relative;display:flex;gap:8px;align-items:center}
+.qdl{position:relative;flex:1;min-width:0;display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:4px 0;outline:none;border-radius:16px;-webkit-mask:linear-gradient(90deg,transparent,#000 15%,#000 85%,transparent);mask:linear-gradient(90deg,transparent,#000 15%,#000 85%,transparent)}
+.qdl::-webkit-scrollbar{display:none}
+.qdl:focus-visible{box-shadow:inset 0 0 0 2px var(--net)}
+.qsp{flex:none;width:calc(50% - 31px)}
+.qd{flex:none;width:62px;scroll-snap-align:center;display:flex;flex-direction:column;align-items:center;gap:1px;padding:7px 0;border:0;background:none;border-radius:14px;min-height:0;will-change:transform}
+.qd:hover{background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.qd small{font-size:11px;color:var(--mute);white-space:nowrap}
+.qd b{font:700 21px/1.12 'Space Grotesk',Inter,system-ui,sans-serif}
+.qd.m1 small:last-child{color:var(--acc-ink);font-weight:700}
+.qd.on,.qd.on:hover{background:var(--acc);color:var(--on-acc)}
+.qd.on small,.qd.on.m1 small:last-child{color:var(--on-acc)}
+.qd.fut:not(.on) b{opacity:.55}
+.qdp{flex:none}.qdp svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#qdate{position:absolute;right:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0;min-height:0}
+#qdate.show{position:static;width:auto;height:auto;min-height:40px;padding:6px 10px;opacity:1;pointer-events:auto;border:1px solid var(--line)}
+/* accounts */
+.qacc{position:relative;display:flex;flex-wrap:wrap;gap:8px}
+.qa{flex:none;display:flex;gap:10px;align-items:center;padding:7px 14px 7px 8px;border-radius:14px;min-height:52px;max-width:100%;text-align:left;white-space:nowrap}
+.qat{display:flex;flex-direction:column;gap:1px;min-width:0}
+.qat b{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+.qat small{font-size:12px;color:var(--mute);font-weight:500;overflow:hidden;text-overflow:ellipsis}
+.qa.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 15%,transparent)}
+.qa .blogo{width:32px;height:32px;flex:none}
+.qai{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;flex:none;background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.qai svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.qa.add{border-style:dashed;color:var(--mute);background:none}
+/* the description and what you wrote before */
+#qnote{width:100%}
+.qsug{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+.qsug:empty{display:none}
+.qsug>.m{font-size:12px;width:100%}
+.qchip.sg{font-weight:500;padding:0 12px 0 10px}
+.qchip.sg span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qchip.sg em{font-style:normal;color:var(--mute);font-variant-numeric:tabular-nums}
+.qmore summary{cursor:pointer;color:var(--mute);font-weight:600;padding:4px 0;width:max-content}
+.qmore[open] summary{margin-bottom:8px}
+.qmore .f:last-child{margin-bottom:0}
+/* the bottom bar */
+#ov form.qe #ferr{margin:0 20px}
+#ov form.qe #ferr:empty{display:none}
+.qef{display:flex;gap:10px;align-items:center;padding:12px 20px 16px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--bg) 45%,transparent)}
+.qef .sp{flex:1}
+.qsave{min-height:52px;padding:0 28px;font-size:17px;flex:none;font-variant-numeric:tabular-nums}
+.qdb{display:inline-flex;align-items:center;gap:8px}.qdb svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.qmeta{display:none;align-items:center;gap:8px;min-height:52px;padding:0 12px 0 6px;border-radius:14px;text-align:left;max-width:46%}
+.qmeta .qat b{font-size:14px;white-space:nowrap}.qmeta .qat small{white-space:nowrap}
+.qeh .qtg{flex:1}
+.qsave:disabled{opacity:.45;cursor:default}
+/* a phone: a sheet from the bottom, the keypad pinned above the save button */
+@media (max-width:759px){
+  #ov:has(form.qe){padding:0;place-items:end stretch}
+  #ov form.qe{width:100%;max-height:96vh;max-height:calc(100dvh - 8px);border-radius:24px 24px 0 0;border-bottom:0;animation:qeup .38s cubic-bezier(.2,.9,.25,1)}
+  .qeh{padding:12px 16px 4px}
+  .qeh::before{content:'';position:absolute;left:50%;top:6px;width:38px;height:4px;margin-left:-19px;border-radius:4px;background:color-mix(in srgb,var(--ink) 20%,transparent)}
+  .qeh h2{font-size:19px}
+  .qeb{display:flex;flex-direction:column;align-items:stretch;gap:12px;padding:4px 14px 14px}
+  form.qph .qeh{padding:16px 14px 8px}
+  form.qph .qeh h2{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  form.qph .qbk{display:none}
+  .qlab{min-height:22px;margin-bottom:4px}
+  .qmeta{display:flex}
+  .qdt{display:none}.qdb{padding:0 14px}
+  .qL,.qR{display:contents}
+  .qam{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:96px;padding:8px}
+  .qexp{max-width:100%;min-height:0;font-size:14px}.qsub{min-height:0;margin:0}
+  .qexp:empty,.qsub:empty{display:none}
+  .qbig{font-size:58px}
+  .qcat{display:flex;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none;margin:0 -14px;padding:0 10px}
+  .qcat::-webkit-scrollbar{display:none}
+  .qc{flex:none;width:84px;scroll-snap-align:start}
+  .qacc{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -14px;padding:2px 14px}
+  .qacc::-webkit-scrollbar{display:none}
+  .qpad{flex:none;gap:7px;padding:10px 14px 4px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--ink) 3%,var(--surf))}
+  .qk{min-height:48px;font-size:23px;border-radius:14px}
+  form.qe:has(#qnote:focus) .qpad{display:none}
+  #ov form.qe #ferr{margin:6px 14px 0}
+  .qef{padding:8px 14px calc(10px + env(safe-area-inset-bottom,0px));border-top:0;background:color-mix(in srgb,var(--ink) 3%,var(--surf))}
+  .qef .sp{display:none}
+  .qsave{flex:1;padding:0 16px;white-space:nowrap}
+}
+@keyframes qeup{from{transform:translateY(60%);opacity:.3}}
+@media (max-width:759px) and (max-height:620px){.qk{min-height:42px}.qbig{font-size:48px}.qam{min-height:80px}}
+/* touch screens keep no hover look after a tap */
+@media (hover:none){.qk:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}.qk.op:hover{background:color-mix(in srgb,var(--acc) 11%,transparent)}.qc:not(.on):hover,.qd:not(.on):hover{background:none}.qtg button:hover{color:var(--mute)}.qtg button[aria-checked=true]:hover{color:var(--ink)}}
 </style>
 </head>
 <body>
@@ -1198,19 +1351,7 @@ function quickAcc(done,cancel){
       toast('Bank account created.');done(a.id);return false},null,cancel);
 }
 const bankOpts=()=>[['','No bank'],...S.banks.map(b=>[b.id,b.name])];
-function txForm(t,preset){
-  const v=t||Object.assign({type:'out',date:today(),category:'',scope:view.book},preset);
-  form(t?'Edit transaction':(v.category==='Salary'?'Log salary':v.type==='in'?'Add income':'Add expense'),[
-    {k:'type',t:'seg',o:[['in','Money in'],['out','Money out']],def:'out'},
-    {k:'amount',l:'Amount ('+cur+')',t:'number',req:1},
-    {k:'date',l:'Date',t:'date',req:1,def:today()},
-    {k:'category',l:'Category',t:'select',o:()=>[[v.category||'',v.category||'']]},
-    {k:'note',l:'Description'},
-    {k:'scope',l:'Book',t:'select',o:bizOpts},
-    {k:'accountId',l:'Account',t:'select',o:accOpts},
-    {k:'contactId',l:'Contact (who paid / who you paid)',t:'select',o:conOpts}
-  ],v,o=>{put('tx',stampCur(o));if(!t&&o.type==='in'&&o.category==='Salary')setTimeout(()=>goldMoment(o))},t?()=>del('tx',t.id):null);
-}
+function txForm(t,preset){entrySheet({t,preset})}
 function bizForm(b){form(b?'Edit business':'Create a business',[{k:'name',l:'Business name',req:1},{k:'industry',l:'Industry'},{k:'notes',l:'Notes',t:'area'}],b||{},o=>{if(!b)o.since=today();put('biz',o);if(!b)setTimeout(()=>bookGo(o.id))},null)}
 function conForm(c){form(c?'Edit contact':'New contact',[{k:'name',l:'Full name',req:1},{k:'role',l:'Role / title'},{k:'companyId',l:'Company',t:'select',o:comOpts},{k:'email',l:'Email',t:'email'},{k:'phone',l:'Phone',t:'tel'},{k:'notes',l:'Notes',t:'area'}],c||{},o=>{put('contacts',o)},c?()=>del('contacts',c.id):null)}
 function comForm(c){form(c?'Edit company':'New company',[{k:'name',l:'Company name',req:1},{k:'industry',l:'Industry'},{k:'website',l:'Website'},{k:'notes',l:'Notes',t:'area'}],c||{},o=>{put('companies',o)},c?()=>{view.com='';del('companies',c.id)}:null)}
@@ -1218,11 +1359,7 @@ function personalForm(){form('Personal details',[{k:'photo',l:'Photo',t:'photo'}
 function salForm(x){form(x?'Edit salary':'Set up a salary',[{k:'name',l:'Name',req:1},{k:'employer',l:'Employer'},{k:'amount',l:'Expected amount each month (in the currency of the account it lands in)',t:'number',req:1},{k:'payDay',l:'Pay day (day of the month, 1 to 31)',t:'number',req:1},{k:'accountId',l:'Where it lands (default when you log it)',t:'select',o:accOpts},{k:'notes',l:'Notes',t:'area'}],x||{name:'My salary'},o=>{
   o.payDay=Math.round(o.payDay);if(!(o.payDay>=1&&o.payDay<=31))return 'Pay day must be a day of the month, from 1 to 31.';
   if(!o.since)o.since=ym(today());if(!x)o.scope=view.book;put('salaries',stampCur(o))},x?()=>del('salaries',x.id):null)}
-function logSal(x,month){
-  const m=month||openMonth(x),opts=monthsBack(6).reverse().map(k=>[k,mName(k)]);
-  form('Log '+x.name,[{k:'amount',l:'Amount you actually received ('+salCur(x)+')',t:'number',req:1},{k:'date',l:'Date received',t:'date',req:1},{k:'forMonth',l:'Salary for',t:'select',o:()=>opts},{k:'accountId',l:'Where you received it (starts on the default you chose for this salary)',t:'select',o:()=>accOpts().map(([v,t])=>[v,v===(x.accountId||'')?'★ '+t+' (default)':t])},{k:'note',l:'Note'}],
-  {type:'in',category:'Salary',scope:x.scope||'',contactId:'',salaryId:x.id,expected:+x.amount||0,amount:+x.amount||'',date:today(),forMonth:m,accountId:x.accountId||'',note:x.name},
-  o=>{if(S.tx.some(t=>t.salaryId===x.id&&t.forMonth===o.forMonth))return 'You already logged '+x.name+' for '+mName(o.forMonth)+'. Edit that entry instead.';if(!o.accountId)o.currency=salCur(x);put('tx',stampCur(o));setTimeout(()=>goldMoment(o))})}
+function logSal(x,month){entrySheet({sal:x,month})}
 function pickSal(){
   const ss=V.salaries;if(!ss.length)return go('salaries');if(ss.length===1)return logSal(ss[0]);
   form('Which salary?',[{k:'sid',l:'Salary',t:'select',o:()=>ss.map(x=>[x.id,x.name])}],{},o=>{logSal(ss.find(x=>x.id===o.sid));return false})}
@@ -3053,6 +3190,202 @@ function booksPanel(){
   const live=bizLive(),m=ym(today());
   return '<div class="panel"><h2>Your businesses</h2>'+(live.length?live.map(b=>{const tx=S.tx.filter(t=>bookOf(t)===b.id&&ym(t.date)===m),c=curList(tx)[0]||cur,l=tx.filter(t=>txCur(t)===c),n=sum(l,'in')-sum(l,'out');return '<div class="person card" data-book="'+esc(b.id)+'" tabindex="0" role="button" aria-label="Open '+esc(b.name)+'">'+bizBadge(b)+'<div><b>'+esc(b.name)+'</b><div class="m">'+esc(b.industry||'Business')+' · this month</div></div><span class="num '+(n>=0?'pos':'neg')+'">'+esc(fmtC(n,c))+'</span></div>'}).join(''):'<p class="empty">No businesses yet. Each business gets its own books: money, payments, salaries and banks.</p>')+'<button style="margin-top:12px" data-newbiz>+ Create a business</button></div>'}
 $('#bookb').addEventListener('click',()=>bookMenu());document.addEventListener('pointerdown',e=>{const m=$('#bookm');if(m&&m.classList.contains('on')&&!m.contains(e.target)&&!e.target.closest('#bookb'))bookMenu(false)});addEventListener('keydown',e=>{if(e.key==='Escape'){const m=$('#bookm');if(m&&m.classList.contains('on')){bookMenu(false);$('#bookb').focus()}}});addEventListener('resize',()=>bookMenu(false));
+/* ---------- the entry sheet: a big amount on its own keypad, one-tap categories, a date wheel, the account, and suggestions from history ---------- */
+const QI={tag:'<path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1.5 1.5 0 0 1 0 2.1l-6.1 6.1a1.5 1.5 0 0 1-2.1 0z"/><circle cx="8" cy="8" r="1.5"/>',trend:'<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',undo:'<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  arrin:'<path d="M12 3v11M7.5 9.5 12 14l4.5-4.5"/><path d="M4 14v4.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V14"/>',arrout:'<path d="M12 14V3M7.5 7.5 12 3l4.5 4.5"/><path d="M4 14v4.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V14"/>',
+  user:'<circle cx="12" cy="8.5" r="3.8"/><path d="M4.5 20c.8-3.8 3.8-6 7.5-6s6.7 2.2 7.5 6"/>',plusc:'<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>',cart:'<path d="M3 4h2.5l2.2 10.5a1.5 1.5 0 0 0 1.5 1.2h7.9a1.5 1.5 0 0 0 1.4-1.1L20.5 8H6.3"/><circle cx="10" cy="19.5" r="1.4"/><circle cx="17" cy="19.5" r="1.4"/>',
+  fork:'<path d="M7 3v7a2 2 0 0 0 4 0V3M9 10v11M17 21V3c-2.2 1.2-3.5 3.6-3.5 7v3.5H17"/>',box:'<path d="M3.5 7.5 12 3.5l8.5 4v9L12 20.5l-8.5-4z"/><path d="M3.5 7.5 12 11.5l8.5-4M12 11.5v9"/>',users:'<circle cx="9" cy="8.5" r="3.3"/><path d="M2.5 19.5c.6-3.3 3.2-5.3 6.5-5.3s5.9 2 6.5 5.3"/><path d="M15.5 5.5a3.3 3.3 0 0 1 0 6.2M17.5 14.5c2.2.6 3.6 2.4 4 5"/>',
+  mega:'<path d="M4 10v4a1 1 0 0 0 1 1h2l8 4.5V4.5L7 9H5a1 1 0 0 0-1 1z"/><path d="M18.5 9.5a3.5 3.5 0 0 1 0 5M8 15l1.5 5"/>',dots:'<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>',
+  cal:'<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',bs:'<path d="M20 6H9l-6 6 6 6h11a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1z"/><path d="m11.5 9.5 5 5M16.5 9.5l-5 5"/>',ok:'<path d="m5 12.5 4.5 4.5L19 7.5"/>',bin:'<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5"/>'};
+const CATI={Salary:'biz',Bonus:'star',Freelance:'laptop',Sales:'tag',Services:'hammer',Investment:'trend',Gift:'gift',Refund:'undo','Transfers in':'arrin','Cash deposit':'note','From business':'biz','From personal':'user','Other income':'plusc',Rent:'key',Instalments:'card',Groceries:'cart',Dining:'fork','Food delivery':'moto',Transport:'bus',Utilities:'bolt',Phone:'phone',Subscriptions:'music',Health:'heart',Shopping:'bag',Fun:'game',Travel:'plane',Education:'cap','ATM withdrawal':'note','Bank fees':'bank','Transfers out':'arrout',Supplies:'box',Software:'laptop',Payroll:'users',Marketing:'mega',Taxes:'tax','To personal':'user','To business':'biz','Other expense':'dots'};
+const qSvg=k=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+(QI[k]||(PIC[k]||PIC.star)[2])+'</svg>';
+const catSvg=c=>qSvg(CATI[c]||'dots');
+/* the sum of what was typed: numbers with + − × ÷, times and divide first */
+function qeEval(ex){const t=String(ex).match(/\d*\.?\d+|\d+\.|[+\-×÷]/g);if(!t)return 0;const n=[],o=[];let want=true;
+  for(const k of t){if(/[+\-×÷]/.test(k)){if(!want){o.push(k);want=true}}else{n.push(parseFloat(k));want=false}}
+  if(!n.length)return 0;o.length=Math.min(o.length,n.length-1);const n2=[n[0]],o2=[];
+  o.forEach((op,i)=>{const b=n[i+1];if(op==='×')n2[n2.length-1]*=b;else if(op==='÷')n2[n2.length-1]=b?n2[n2.length-1]/b:n2[n2.length-1];else{o2.push(op);n2.push(b)}});
+  let r=n2[0];o2.forEach((op,i)=>{r=op==='+'?r+n2[i+1]:r-n2[i+1]});return Math.round(r*100)/100}
+const qeGroup=s=>{const [i,d]=String(s).split('.');const g=(i||'0').replace(/\B(?=(\d{3})+(?!\d))/g,',');return d!=null?g+'.'+d:g};
+const qeNum=n=>{const x=Math.round((+n||0)*100)/100;return x>0?String(x):''};
+const qeShift=(k,n)=>{const d=new Date(k+'T12:00:00');d.setDate(d.getDate()+n);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+const qeDay=k=>{const d=dayDiff(k,today());return (d===0?'Today, ':d===-1?'Yesterday, ':d===1?'Tomorrow, ':'')+fDateT(k)};
+const qeMQ=matchMedia('(max-width:759px)');
+let QE=null;
+const qeOpen=()=>!!QE&&$('#ov').classList.contains('on')&&$('#fm').classList.contains('qe');
+/* the order categories start in, before your own use reorders them */
+const QPRI={in:['Salary','Bonus','Freelance','Gift','Refund','Transfers in','Cash deposit','Investment','Sales','Services'],out:['Groceries','Dining','Food delivery','Transport','Shopping','Utilities','Phone','Subscriptions','Health','Fun','Rent','Instalments','Travel','Education'],
+  bin:['Sales','Services','Investment','Refund','Transfers in','Cash deposit','From personal'],bout:['Supplies','Software','Payroll','Marketing','Taxes','Rent','Utilities','Transport','Phone','Subscriptions','Bank fees','To personal']};
+const QXFER=['To personal','To business','From business','From personal','Transfers in','Transfers out'];
+function qeCats(ty,book,keep){const base=ty==='in'?CATS_IN:CATS_OUT,pri=QPRI[(book?'b':'')+ty].filter(c=>base.includes(c)),hide=book?['From business','To business']:['From personal','To personal'],n=new Map();
+  S.tx.forEach(x=>{if(x.type===ty&&bookOf(x)===book&&x.category)n.set(x.category,(n.get(x.category)||0)+1)});
+  const L=pri.concat(base.filter(c=>!pri.includes(c))).filter(c=>!hide.includes(c)||c===keep).map((c,i)=>[c,i]).sort((a,b)=>(n.get(b[0])||0)-(n.get(a[0])||0)||a[1]-b[1]).map(x=>x[0]);
+  if(keep&&!L.includes(keep))L.unshift(keep);return L}
+const qeTopCat=(ty,book)=>qeCats(ty,book).find(c=>!QXFER.includes(c))||(ty==='in'?'Other income':'Other expense');
+/* the account you used last for money in or out in this book */
+function qeLastAcc(ty,book){let best=null;S.tx.forEach(x=>{if(x.type===ty&&bookOf(x)===book&&(!best||String(x.date)>=String(best.date)))best=x});const a=best&&best.accountId&&S.accounts.find(y=>y.id===best.accountId);return a&&accBook(a)===book?a.id:''}
+const qeBooks=book=>{const L=bizOpts();if(book&&!L.some(x=>x[0]===book))L.push([book,bookName(book)]);return L};
+/* o: {t} to edit, {preset} to add, or {sal,month} to log a salary */
+function entrySheet(o){
+  const t=o.t,sal=o.sal,v=t||Object.assign({type:'out',date:today(),category:'',scope:view.book},o.preset||{});
+  const type=sal?'in':v.type==='in'?'in':'out',book=t?bookOf(t):sal?(sal.scope||''):(v.scope!=null?v.scope:view.book);
+  let acc=sal?(o.acc!=null?o.acc:sal.accountId||''):t?(t.accountId||''):(v.accountId!=null?v.accountId:qeLastAcc(type,book));
+  if(acc&&!S.accounts.some(a=>a.id===acc))acc='';
+  const E=QE={t,sal,type,expr:qeNum(t?t.amount:sal?sal.amount:v.amount),cat:sal?'Salary':v.category||'',date:v.date||today(),acc,note:t?t.note||'':sal?'':v.note||'',con:v.contactId||'',book,forMonth:sal?(o.month||openMonth(sal)):'',fresh:true,all:false,
+    hist:S.tx.slice().sort((a,b)=>String(b.date).localeCompare(String(a.date)))};
+  if(!E.cat&&!sal)E.cat=qeTopCat(type,book);
+  const f=$('#fm'),ov=$('#ov');$('#toast').classList.remove('on');ov.classList.remove('dock');f.className='qe';f.dataset.card='';f.oninput=null;f.onchange=null;f.onclick=null;
+  const title=sal?'Log '+sal.name:t?(type==='in'?'Edit money in':'Edit money out'):v.category==='Salary'&&type==='in'?'Log salary':type==='in'?'Add income':'Add expense';
+  const keys=['7','8','9','÷','4','5','6','×','1','2','3','−','.','0','del','+'],names={del:'Delete, hold to clear','.':'Decimal point','÷':'Divide','×':'Times','−':'Minus','+':'Plus'};
+  f.innerHTML='<div class="qeh"><h2>'+esc(title)+'</h2>'+(S.biz.some(b=>!b.closed)||book?'<span class="qbk" id="qbk"></span>':'')+'<button type="button" class="s icb qx" id="fcan" aria-label="Close">'+IC.x+'</button></div>'+
+    '<div class="qeb" id="qeb"><div class="qL">'+
+      (sal?'':'<div class="qtg" role="radiogroup" aria-label="Money in or out"><button type="button" role="radio" data-qt="out">Money out</button><button type="button" role="radio" data-qt="in">Money in</button><i aria-hidden="true"></i></div>')+
+      '<div class="qam" id="qam" tabindex="0" aria-labelledby="qsr"><div class="qexp" id="qexp" aria-hidden="true"></div><div class="qbig" id="qbig" aria-hidden="true"><span class="qsym" id="qsym"></span><span class="qnum" id="qnum"></span><span class="qcar"></span></div><div class="qsub" id="qsub"></div><span class="sr" id="qsr" aria-live="polite"></span></div>'+
+      '<div class="qqk" id="qqk"></div>'+
+      '<div class="qpad" id="qpad" role="group" aria-label="Keypad">'+keys.map(k=>'<button type="button" class="qk'+('÷×−+'.includes(k)?' op':'')+(k==='del'?' qbs':'')+'" data-qk="'+(k==='−'?'-':k)+'" aria-label="'+(names[k]||k)+'">'+(k==='del'?qSvg('bs'):k)+'</button>').join('')+'</div>'+
+    '</div><div class="qR">'+
+      (sal?'<div class="qsec"><span class="qlab">Salary for <b id="qmon"></b></span><div class="qmo" id="qmo" role="radiogroup" aria-label="Salary for"></div></div>'
+        :'<div class="qsec"><span class="qlab">Category <b id="qcatn"></b><button type="button" class="s qall" id="qall" data-qall hidden></button></span><div class="qcat" id="qcat" role="radiogroup" aria-label="Category"></div></div>')+
+      '<div class="qsec"><span class="qlab">Date <b id="qdatn"></b></span><div class="qdw"><div class="qdl" id="qdl" role="listbox" aria-label="Date, change it with the arrow keys" tabindex="0"></div><button type="button" class="s icb qdp" id="qdp" aria-label="Pick a date from the calendar" title="Pick a date">'+qSvg('cal')+'</button><input type="date" id="qdate" tabindex="-1" aria-label="Date"></div></div>'+
+      '<div class="qsec"><span class="qlab"><span id="qaccl"></span> <b id="qaccn"></b></span><div class="qacc" id="qacc" role="radiogroup" aria-label="Account"></div></div>'+
+      '<div class="qsec"><label class="qlab" for="qnote">Description</label><input id="qnote" autocomplete="off" enterkeyhint="done" placeholder="'+(sal?esc(sal.name):'What was it? (optional)')+'" value="'+esc(E.note)+'"><div class="qsug" id="qsug"></div></div>'+
+      (sal?'':'<details class="qmore"'+(E.con||book!==view.book?' open':'')+'><summary>Contact and book</summary><label class="f"><span>Contact (who paid or who you paid)</span><select id="qcon">'+conOpts().map(([a,b])=>'<option value="'+esc(a)+'"'+(String(E.con)===String(a)?' selected':'')+'>'+esc(b)+'</option>').join('')+'</select></label><label class="f"><span>Book</span><select id="qbook">'+qeBooks(book).map(([a,b])=>'<option value="'+esc(a)+'"'+(book===a?' selected':'')+'>'+esc(b)+'</option>').join('')+'</select></label></details>')+
+    '</div></div>'+
+    '<p class="err" id="ferr" role="alert"></p><div class="qef">'+(t?'<button type="button" class="o qdb" id="qdel" aria-label="Delete">'+qSvg('bin')+'<span class="qdt">Delete</span></button>':'')+'<button type="button" class="qmeta" id="qmeta" aria-label="Change the date or account"><span class="qai">'+qSvg('cal')+'</span><span class="qat"><b id="qmd"></b><small id="qma"></small></span></button><span class="sp"></span><button type="button" class="p qsave" id="qsave"></button></div>';
+  ov.classList.add('on');qePlace();qeAll();qeDates();
+  $('#qam').focus({preventScroll:true});
+  f.onclick=qeClick;f.oninput=e=>{if(e.target.id==='qnote'){E.note=e.target.value;qeSug()}};
+  f.onchange=e=>{const id=e.target.id;if(id==='qcon')E.con=e.target.value;
+    else if(id==='qbook'){E.book=e.target.value;const a=S.accounts.find(x=>x.id===E.acc);if(a&&accBook(a)!==E.book)E.acc=qeLastAcc(E.type,E.book);const L=E.type==='in'?CATS_IN:CATS_OUT;if(!L.includes(E.cat))E.cat=qeTopCat(E.type,E.book);qeAll()}
+    else if(id==='qdate'&&e.target.value){E.date=e.target.value;e.target.classList.remove('show');qeSetDate()}};
+  f.onsubmit=e=>{e.preventDefault();qeSave()};
+  const dB=$('#qdel');if(dB)dB.onclick=()=>{closeOv();del('tx',t.id)};
+  const pd=$('#qpad');let hold=0;pd.addEventListener('touchstart',()=>{},{passive:true});pd.onpointerdown=e=>{E.held=0;if(e.target.closest('.qbs')){clearTimeout(hold);hold=setTimeout(()=>{if(QE===E&&E.expr){E.expr='';E.fresh=false;E.held=1;qeShow();qeTick(14)}},520)}};
+  pd.onpointerup=pd.onpointercancel=pd.onpointerleave=()=>clearTimeout(hold);
+  const dl=$('#qdl');dl.onwheel=e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){e.preventDefault();dl.scrollLeft+=e.deltaY}}}
+/* on a phone the keypad sits pinned above the save button; on a wider screen it stays in the left column */
+function qePlace(){const p=$('#qpad'),f=$('#fm');if(!p||!f.classList.contains('qe'))return;const ph=qeMQ.matches,g=$('#fm .qtg'),h=$('#fm .qeh'),l=$('#fm .qL');f.classList.toggle('qph',ph&&!!g);
+  if(ph){const r=$('#ferr');if(p.nextElementSibling!==r)f.insertBefore(p,r);if(g&&g.parentNode!==h)h.insertBefore(g,h.querySelector('.qbk,.qx'))}else{if(p.parentNode!==l)l.appendChild(p);if(g&&g.parentNode!==l)l.insertBefore(g,l.firstChild)}}
+const qeCur=()=>{const E=QE;if(E.acc)return txCur({accountId:E.acc});if(E.t&&!E.t.accountId&&E.t.currency)return E.t.currency;if(E.sal)return salCur(E.sal);return cur};
+function qeAll(){qeTg();qeCat();qeAcc();qeQuick();qeSug();qeShow();const b=$('#qbk');if(b)b.textContent=bookName(QE.book)}
+function qeTg(){const E=QE,g=$('#fm .qtg');if(g){g.dataset.t=E.type;g.querySelectorAll('[data-qt]').forEach(b=>{const on=b.dataset.qt===E.type;b.setAttribute('aria-checked',on);b.tabIndex=on?0:-1})}}
+const qeRadio=(g,b)=>g.querySelectorAll('[role=radio]').forEach(c=>{const on=c===b;c.classList.toggle('on',on);c.setAttribute('aria-checked',on);c.tabIndex=on?0:-1});
+/* the big amount: grouped digits, the newest one pops in, the size shrinks to fit */
+function qeShow(pop){const E=QE;if(!E||!$('#qnum'))return;const c=qeCur(),sym=curSym(c),ops=/[+\-×÷]/.test(E.expr),val=qeEval(E.expr),txt=qeGroup(ops?qeNum(val)||'0':E.expr||'0');
+  $('#qsym').textContent=(E.type==='in'?'+':'−')+sym;
+  $('#qnum').innerHTML=[...txt].map((ch,i)=>'<span'+(pop&&!ops&&i===txt.length-1?' class="pp"':'')+'>'+esc(ch)+'</span>').join('');
+  const am=$('#qam');am.dataset.t=E.type;am.classList.toggle('zero',!(val>0));am.classList.toggle('fresh',!!(E.fresh&&E.expr));
+  $('#qexp').textContent=ops?E.expr.replace(/[+\-×÷]/g,m=>' '+(m==='-'?'−':m)+' ').replace(/\d+(\.\d*)?/g,m=>qeGroup(m)):'';
+  qeFit();
+  const ex=+(E.sal&&E.sal.amount)||0;
+  $('#qsub').textContent=val<0?'The total is below zero':ex&&val>0?(Math.abs(val-ex)<.005?'Just as expected':(val>ex?fmtC(val-ex,c)+' more':fmtC(ex-val,c)+' less')+' than the usual '+fmtC(ex,c)):'';
+  $('#qsr').textContent='Amount '+fmtC(Math.max(0,val),c)+(E.fresh&&E.expr?'. Typing replaces it.':'');
+  const s=$('#qsave');s.disabled=!(val>0);s.textContent=((E.sal?'Log ':E.t?'Save ':'Add ')+(val>0?(E.type==='in'?'+':'−')+fmtC(val,c):'')).trim()}
+function qeFit(){const big=$('#qbig'),am=$('#qam');if(!big||!am)return;big.style.fontSize='';const max=parseFloat(getComputedStyle(big).fontSize)||74;const w=big.scrollWidth,room=am.clientWidth-28;if(room>0&&w>room)big.style.fontSize=Math.max(26,Math.floor(max*room/w))+'px'}
+/* categories: the ones you use most come first; a wide screen shows two rows until you ask for all */
+function qeCat(){const E=QE;
+  if(E.sal){const L=monthsBack(6).concat([addM(ym(today()),1)]);$('#qmo').innerHTML=L.map(k=>{const on=k===E.forMonth,g=gotFor(E.sal,k),got=g&&(!E.t||g.id!==E.t.id);return '<button type="button" role="radio" class="qchip'+(on?' on':'')+(got?' got':'')+'" aria-checked="'+on+'" tabindex="'+(on?0:-1)+'" data-qm="'+k+'"'+(got?' title="Already logged"':'')+'>'+(got?qSvg('ok'):'')+esc(mName(k))+'</button>'}).join('');$('#qmon').textContent=mName(E.forMonth);return}
+  const L=qeCats(E.type,E.book,E.cat),el=$('#qcat'),wide=!qeMQ.matches,cols=Math.max(3,Math.floor(((el.clientWidth||460)+4)/88)),cap=cols*2;let show=L;
+  if(wide&&!E.all&&L.length>cap){show=L.slice(0,cap);if(E.cat&&!show.includes(E.cat))show[cap-1]=E.cat}
+  el.innerHTML=show.map(c=>{const col=CAT_C[c]||colorFor(c),on=c===E.cat;return '<button type="button" role="radio" class="qc'+(on?' on':'')+'" aria-checked="'+on+'" tabindex="'+(on?0:-1)+'" data-qc="'+esc(c)+'" style="--cc:'+col+';--cci:'+pInk(col)+'"><span>'+catSvg(c)+'</span><b>'+esc(c)+'</b></button>'}).join('');
+  const all=$('#qall');all.hidden=!wide||L.length<=cap;all.textContent=E.all?'Fewer':'All '+L.length;all.setAttribute('aria-expanded',!!E.all);
+  $('#qcatn').textContent=E.cat;
+  if(!wide){const on=el.querySelector('.on');if(on)el.scrollLeft=on.offsetLeft-el.clientWidth/2+on.offsetWidth/2}}
+function qeAcc(){const E=QE,bk=id=>S.banks.find(b=>b.id===id),sel=S.accounts.find(a=>a.id===E.acc);let L=S.accounts.filter(a=>accBook(a)===E.book);if(sel&&!L.includes(sel))L=[sel].concat(L);
+  const chip=(id,ic,name,sub,on)=>'<button type="button" role="radio" class="qa'+(on?' on':'')+'" aria-checked="'+on+'" tabindex="'+(on?0:-1)+'" data-qa="'+esc(id)+'">'+ic+'<span class="qat"><b>'+esc(name)+'</b><small>'+esc(sub)+'</small></span></button>';
+  $('#qacc').innerHTML=chip('','<span class="qai">'+qSvg('note')+'</span>','Cash','By hand',!E.acc)+L.map(a=>{const b=bk(a.bankId);return chip(a.id,b?bankBadge(b):'<span class="qai">'+typeIcon(normType(a.type))+'</span>',a.name,[b?b.name:'',a.last4?'•• '+a.last4:'',a.currency||cur].filter(Boolean).join(' · '),E.acc===a.id)}).join('')+
+    (E.book===view.book?'<button type="button" class="qa add" data-qadd><span class="qai">'+qSvg('plusc')+'</span><span class="qat"><b>Add</b><small>an account</small></span></button>':'');
+  $('#qaccl').textContent=E.type==='in'?'Into':'From';
+  $('#qaccn').textContent=sel?(bk(sel.bankId)?bk(sel.bankId).name+' · ':'')+sel.name:'Cash, by hand';
+  if(qeMQ.matches){const on=$('#qacc .on'),el=$('#qacc');if(on)el.scrollLeft=on.offsetLeft-14}
+  qeMeta();qeShow()}
+/* amounts you use most often here: the frequent ones first, then the latest */
+function qeQuick(){const E=QE,c=qeCur(),m=new Map(),recent=[];
+  E.hist.forEach(x=>{if(x.type!==E.type||bookOf(x)!==E.book||!(+x.amount>0)||txCur(x)!==c)return;if(E.sal?x.salaryId!==E.sal.id:x.category!==E.cat)return;const k=qeNum(x.amount);m.set(k,(m.get(k)||0)+1);if(!recent.includes(k))recent.push(k)});
+  let top=[...m].filter(x=>x[1]>1).sort((a,b)=>b[1]-a[1]).map(x=>x[0]);
+  if(E.sal&&+E.sal.amount)top.unshift(qeNum(E.sal.amount));
+  recent.forEach(k=>top.push(k));top=[...new Set(top)].slice(0,4);
+  $('#qqk').innerHTML=top.map(k=>'<button type="button" class="qchip" data-qv="'+k+'">'+esc(fmtC(+k,c))+'</button>').join('')}
+/* the same as before: earlier entries like this one, to fill in with one tap */
+function qeSug(){const E=QE,el=$('#qsug');if(E.sal){el.innerHTML='';return}const q=E.note.trim().toLowerCase(),seen=new Set(),L=[];
+  E.hist.some(x=>{if(x.type!==E.type||bookOf(x)!==E.book||!x.note||(E.t&&x.id===E.t.id))return false;const nt=String(x.note).toLowerCase();if(q&&(!nt.includes(q)||nt===q))return false;const k=clip(nt,28);if(seen.has(k))return false;seen.add(k);L.push(x);return L.length>=3});
+  E.sug=L;el.innerHTML=L.length?'<span class="m">'+(q?'Matches':'Same as before')+'</span>'+L.map((x,i)=>'<button type="button" class="qchip sg" data-qs="'+i+'">'+catSvg(x.category)+'<span>'+esc(clip(x.note,28))+'</span><em>'+esc(fmtC(+x.amount||0,txCur(x)))+'</em></button>').join(''):''}
+function qeUse(s){const E=QE;if(!s)return;E.note=s.note||'';$('#qnote').value=E.note;
+  if(s.category&&(E.type==='in'?CATS_IN:CATS_OUT).includes(s.category))E.cat=s.category;
+  if(!(qeEval(E.expr)>0)){E.expr=qeNum(s.amount);E.fresh=true}
+  if(s.accountId&&S.accounts.some(a=>a.id===s.accountId&&accBook(a)===E.book))E.acc=s.accountId;
+  if(s.contactId&&D().contacts.some(c=>c.id===s.contactId)){E.con=s.contactId;const c=$('#qcon');if(c)c.value=s.contactId}
+  qeAll();qeTick()}
+/* the date wheel: days slide past on a curve, the one in the middle is chosen */
+function qeDates(){const E=QE,el=$('#qdl'),base=new Date(today()+'T12:00:00'),off=Math.round((new Date(E.date+'T12:00:00')-base)/864e5),from=Math.min(-120,off-20),to=Math.max(30,off+20),W=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];let h='<i class="qsp" aria-hidden="true"></i>';
+  for(let i=from;i<=to;i++){const d=new Date(base);d.setDate(d.getDate()+i);const k=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()),on=k===E.date;
+    h+='<button type="button" role="option" tabindex="-1" class="qd'+(on?' on':'')+(i>0?' fut':'')+(d.getDate()===1?' m1':'')+'" aria-selected="'+on+'" data-qd="'+k+'"><small>'+(i===0?'Today':i===-1?'Yesterday':W[d.getDay()])+'</small><b>'+d.getDate()+'</b><small>'+esc(mLabel(k.slice(0,7)))+'</small></button>'}
+  el.innerHTML=h+'<i class="qsp" aria-hidden="true"></i>';$('#qdatn').textContent=qeDay(E.date);qeMeta();qeCenter(false);
+  if(!el.dataset.w){el.dataset.w=1;let tm=0;el.addEventListener('scroll',()=>{qeWheel();clearTimeout(tm);tm=setTimeout(qePickMid,140)},{passive:true})}}
+function qeCenter(smooth){const el=$('#qdl'),on=el&&el.querySelector('.qd.on');if(!on)return;el.scrollTo({left:on.offsetLeft-el.clientWidth/2+on.offsetWidth/2,behavior:smooth&&!still?'smooth':'auto'});qeWheel()}
+function qeWheel(){const el=$('#qdl');if(!el)return;const c=el.scrollLeft+el.clientWidth/2,w=el.clientWidth/2||1;
+  for(const b of el.querySelectorAll('.qd')){const x=b.offsetLeft+b.offsetWidth/2-c;if(Math.abs(x)>w+90){if(b.style.transform){b.style.transform='';b.style.opacity=''}continue}const t=x/w;b.style.transform=still?'':'perspective(420px) rotateY('+(-t*40).toFixed(1)+'deg) scale('+(1-Math.min(.24,Math.abs(t)*.2)).toFixed(3)+')';b.style.opacity=(1-Math.min(.62,Math.abs(t)*.58)).toFixed(2)}}
+function qeMark(){const E=QE,el=$('#qdl');el.querySelectorAll('.qd').forEach(x=>{const on=x.dataset.qd===E.date;x.classList.toggle('on',on);x.setAttribute('aria-selected',on)});$('#qdatn').textContent=qeDay(E.date);qeMeta()}
+function qeMeta(){const E=QE,d=$('#qmd'),a=$('#qma');if(!d)return;const dd=dayDiff(E.date,today()),sel=S.accounts.find(x=>x.id===E.acc);d.textContent=(dd===0?'Today':dd===-1?'Yesterday':fDateT(E.date).replace(/ \d{4}$/,''))+(S.biz.some(b=>!b.closed)?' · '+bookName(E.book):'');a.textContent=sel?sel.name:'Cash'}
+function qePickMid(){const E=QE,el=$('#qdl');if(!E||!el||!qeOpen())return;const c=el.scrollLeft+el.clientWidth/2;let best=null,bd=1e9;for(const b of el.querySelectorAll('.qd')){const d=Math.abs(b.offsetLeft+b.offsetWidth/2-c);if(d<bd){bd=d;best=b}}
+  if(best&&best.dataset.qd!==E.date){E.date=best.dataset.qd;qeMark();qeTick()}}
+function qeSetDate(){if(!$('#qdl [data-qd="'+QE.date+'"]'))qeDates();else{qeMark();qeCenter(true)}}
+const qeTick=ms=>{try{if(navigator.vibrate&&matchMedia('(pointer:coarse)').matches)navigator.vibrate(ms||4)}catch(e){}};
+function qeNo(){const a=$('#qam');if(!a)return;a.classList.remove('no');void a.offsetWidth;a.classList.add('no');qeTick(18)}
+/* one key: a digit, the decimal point, an operator, or delete; the first digit replaces an amount that was filled in for you */
+function qeKey(k){const E=QE;if(!E)return;let x=E.expr;
+  if(E.fresh){E.fresh=false;if(x&&k==='del'){E.expr='';qeShow();qeTick();return}if(x&&/[\d.]/.test(k))x=''}
+  const last=x.split(/[+\-×÷]/).pop();
+  if(k==='del'){if(!x)return qeNo();x=x.slice(0,-1)}
+  else if('+-×÷'.includes(k)){if(!x)return qeNo();x=/[+\-×÷]$/.test(x)?x.slice(0,-1)+k:x.replace(/\.$/,'')+k}
+  else if(k==='.'){if(last.includes('.'))return qeNo();x+=last===''?'0.':'.'}
+  else if(/^\d$/.test(k)){const [ip,dp]=last.split('.');if(dp!=null&&dp.length>=2)return qeNo();if(dp==null&&ip.length>=9)return qeNo();if(last==='0')x=x.slice(0,-1);x+=k}
+  else return;
+  if(x.length>48)return qeNo();
+  E.expr=x;qeShow(k!=='del');qeTick()}
+function qePress(k){const b=$('#fm [data-qk="'+k+'"]');if(b){b.classList.remove('hit');void b.offsetWidth;b.classList.add('hit');clearTimeout(b._h);b._h=setTimeout(()=>b.classList.remove('hit'),320)}}
+function qeKeyDown(e){const E=QE,tg=e.target;
+  if(tg.matches('input,select,textarea')){if(e.key==='Enter'&&tg.id==='qnote'){e.preventDefault();if(matchMedia('(pointer:coarse)').matches)tg.blur();else qeSave()}return}
+  const rg=tg.closest('[role=radiogroup]');
+  if(rg&&/^Arrow(Left|Right|Up|Down)$/.test(e.key)){e.preventDefault();const L=[...rg.querySelectorAll('[role=radio]')],i=L.indexOf(tg.closest('[role=radio]')),n=L[(i+(/Left|Up/.test(e.key)?-1:1)+L.length)%L.length];if(n){n.click();const m=rg.querySelector('[aria-checked="true"]');if(m)m.focus()}return}
+  if(tg.closest('#qdl')&&/^(ArrowLeft|ArrowRight|Home|PageUp|PageDown)$/.test(e.key)){e.preventDefault();E.date=e.key==='Home'?today():qeShift(E.date,{ArrowLeft:-1,ArrowRight:1,PageUp:-7,PageDown:7}[e.key]);qeSetDate();return}
+  const k={'*':'×','x':'×','X':'×','/':'÷',',':'.'}[e.key]||e.key;
+  if(/^[0-9.+\-×÷]$/.test(k)){e.preventDefault();qePress(k);qeKey(k)}
+  else if(e.key==='Backspace'){e.preventDefault();qePress('del');qeKey('del')}
+  else if(e.key==='Delete'){e.preventDefault();E.expr='';E.fresh=false;qeShow()}
+  else if(e.key==='Enter'&&!tg.matches('button,summary,a')){e.preventDefault();qeSave()}}
+function qeClick(e){const E=QE,b=e.target.closest('button');if(!b||!E)return;let x;
+  if(b.id==='fcan'){closeOv();return}
+  if(b.id==='qsave'){qeSave();return}
+  if((x=b.dataset.qk)){if(x==='del'&&E.held){E.held=0;return}qeKey(x);return}
+  if((x=b.dataset.qt)){if(E.type!==x){E.type=x;if(!E.t||!(x==='in'?CATS_IN:CATS_OUT).includes(E.cat))E.cat=qeTopCat(x,E.book);E.all=false;if(!E.t&&E.acc===qeLastAcc(x==='in'?'out':'in',E.book))E.acc=qeLastAcc(x,E.book);qeAll();qeTick()}return}
+  if((x=b.dataset.qc)!=null){E.cat=x;qeRadio($('#qcat'),b);$('#qcatn').textContent=x;qeQuick();qeTick();return}
+  if(b.hasAttribute('data-qall')){E.all=!E.all;qeCat();return}
+  if((x=b.dataset.qm)){E.forMonth=x;qeCat();qeTick();return}
+  if((x=b.dataset.qa)!=null){E.acc=x;qeAcc();qeQuick();qeTick();return}
+  if(b.hasAttribute('data-qadd')){const keep=Object.assign({},E);quickAcc(id=>qeReopen(Object.assign(keep,{acc:id})),()=>qeReopen(keep));return}
+  if((x=b.dataset.qv)){E.expr=x;E.fresh=true;qeShow(true);qeTick();return}
+  if((x=b.dataset.qs)!=null){qeUse(E.sug&&E.sug[+x]);return}
+  if((x=b.dataset.qd)){E.date=x;qeMark();qeCenter(true);qeTick();return}
+  if(b.id==='qmeta'){const q=$('#qeb'),sec=$('#qdl').closest('.qsec');q.scrollBy({top:sec.getBoundingClientRect().top-q.getBoundingClientRect().top-6,behavior:still?'auto':'smooth'});return}
+  if(b.id==='qdp'){const i=$('#qdate');i.value=E.date;try{i.showPicker()}catch(er){i.classList.add('show');i.focus()}}}
+/* back from adding a bank account: the sheet comes back as you left it */
+function qeReopen(st){entrySheet(st.sal?{sal:st.sal,month:st.forMonth,acc:st.acc}:{t:st.t,preset:{type:st.type,category:st.cat,scope:st.book}});
+  Object.assign(QE,{type:st.type,expr:st.expr,cat:st.cat,date:st.date,acc:S.accounts.some(a=>a.id===st.acc)?st.acc:'',note:st.note,con:st.con,book:st.book,forMonth:st.forMonth,fresh:st.fresh,all:st.all});
+  const n=$('#qnote');if(n)n.value=QE.note;const c=$('#qcon');if(c)c.value=QE.con;const k=$('#qbook');if(k)k.value=QE.book;qeAll();qeDates()}
+function qeSave(){const E=QE;if(!E||!qeOpen())return;const amt=qeEval(E.expr),c=qeCur(),err=$('#ferr');
+  if(!(amt>0)){err.textContent='Type the amount first.';qeNo();return}
+  if(E.sal){const x=E.sal;if(S.tx.some(y=>y.salaryId===x.id&&y.forMonth===E.forMonth)){err.textContent='You already logged '+x.name+' for '+mName(E.forMonth)+'. Edit that entry instead.';qeNo();return}
+    const o={id:uid(),type:'in',category:'Salary',scope:x.scope||'',contactId:'',salaryId:x.id,expected:+x.amount||0,amount:amt,date:E.date,forMonth:E.forMonth,accountId:E.acc,note:E.note.trim()||x.name};
+    if(!o.accountId)o.currency=salCur(x);closeOv();put('tx',stampCur(o));setTimeout(()=>goldMoment(o));return}
+  const t=E.t,o=Object.assign({},t||{},{id:t?t.id:uid(),type:E.type,amount:amt,date:E.date,category:E.cat||(E.type==='in'?'Other income':'Other expense'),note:E.note.trim(),scope:E.book,accountId:E.acc,contactId:E.con});
+  if(o.accountId)delete o.currency;else o.currency=c;
+  closeOv();put('tx',o);
+  if(!t&&o.type==='in'&&o.category==='Salary')setTimeout(()=>goldMoment(o));
+  else toast((t?'Saved ':'Added ')+(o.type==='in'?'+':'−')+fmtC(amt,txCur(o))+' · '+o.category+(o.scope!==view.book?', in '+bookName(o.scope):'')+'.',t?null:()=>del('tx',o.id))}
+{const on=()=>{if(qeOpen()){qePlace();qeCat();qeAcc();qeCenter(false)}};if(qeMQ.addEventListener)qeMQ.addEventListener('change',on);else qeMQ.addListener(on)}
+addEventListener('resize',()=>{if(qeOpen()){qeFit();qeCenter(false)}});
+addEventListener('keydown',e=>{if(!qeOpen()||e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||e.key==='Escape'||e.key==='Tab')return;const tg=e.target;if(!tg.closest||(!tg.closest('#fm')&&tg.matches('input,select,textarea,[contenteditable]')))return;qeKeyDown(e)});
 function vOverview(){
   const d=D(),P=dashData(),p=P.l,cs=P.cs,first=(prof().fullName||'').split(' ')[0];DASH.P=p.length?P:null;
   const yr=byMonth(p),best=yr.reduce((a,b)=>(b.i-b.o)>(a.i-a.o)?b:a,yr[0]);
