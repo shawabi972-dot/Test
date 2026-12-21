@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ragdoll walker</title>
+<meta name="claude:search" content="Ragdoll walker test game: a physics ragdoll that walks or runs from a RadioMaster TX12 joystick (USB HID gamepad), with keyboard fallback, stick meter and walk/run thresholds">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --sky: #2fa6e6;
+    --ink: #1b1f24;
+    --accent: #ff5a1f;
+    --bg: #eef6fb;
+    --card: #ffffff;
+    --muted: #4b5866;
+    --line: #d4e3ee;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #10161d; --card: #19222c; --ink: #e9eef3; --muted: #a3b2c1; --line: #2a3744; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 16px/1.5 "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header {
+    background: #1b1f24; color: #fff;
+    border-bottom: 6px solid var(--accent);
+    padding: 14px clamp(14px, 4vw, 40px);
+    display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+  }
+  header h1 {
+    margin: 0; font-weight: 800; letter-spacing: -0.02em;
+    font-size: clamp(26px, 5vw, 42px); line-height: 1;
+  }
+  header h1 span { color: var(--accent); }
+  header p { margin: 0; color: #b9c6d2; font-size: 15px; }
+  #stage-wrap {
+    position: relative; width: 100%;
+    height: clamp(260px, 60vh, 720px);
+    background: var(--sky);
+    overflow: hidden;
+  }
+  #stage { display: block; width: 100%; height: 100%; }
+  main {
+    display: grid; gap: 18px;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    padding: 18px clamp(14px, 4vw, 40px) 32px;
+    max-width: 1200px; margin: 0 auto;
+  }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+  section {
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 16px 18px;
+  }
+  section h2 { margin: 0 0 8px; font-size: 18px; font-weight: 800; }
+  .how ol { margin: 0; padding-left: 20px; color: var(--muted); }
+  .how li { margin: 4px 0; }
+  .how b { color: var(--ink); }
+  kbd {
+    font: 600 13px/1 ui-monospace, monospace; padding: 2px 6px; border-radius: 5px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+  }
+  .warn { color: var(--accent); font-weight: 600; margin: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ragdoll <span>walker</span></h1>
+  <p>Steer a wobbly ragdoll with your TX12 stick.</p>
+</header>
+
+<div id="stage-wrap"><canvas id="stage" aria-label="Ragdoll figure walking on a ground with distance markers"></canvas></div>
+
+<main>
+  <section>
+    <h2>Controller</h2>
+    <div id="controls"></div>
+  </section>
+  <section class="how">
+    <h2>How to play</h2>
+    <ol>
+      <li>Plug in the TX12 by USB and choose <b>USB Joystick (HID)</b>.</li>
+      <li>Push the stick <b>halfway</b> to walk, <b>all the way</b> to run.</li>
+      <li>Stop dead from a full run and he trips — he gets back up.</li>
+      <li>No radio? <kbd>←</kbd> <kbd>→</kbd> to walk, hold <kbd>Shift</kbd> to run.</li>
+    </ol>
+  </section>
+</main>
+
+<script src="input.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
