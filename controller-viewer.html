@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Controller viewer</title>
+<meta name="claude:search" content="A live controller tester that shows a game controller or Bluetooth remote's input as you use it. A drawn controller lights up each button as it is pressed, the sticks move and the triggers fill, with every raw button and axis value listed beside it as bars. A log also records keyboard and media keys, for remotes that act like a keyboard. Similar to a gamepad tester or joystick test page.">
+<link rel="preconnect" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111114);--ink:light-dark(#16161a,#f2f2f4);--mut:light-dark(#5d5d66,#a3a3ad);--field:light-dark(#ff6b4a,#c8442a);--pad:light-dark(#1d1d22,#1d1d22);--on:#ffe14d;--line:light-dark(#e4e4e8,#2a2a31);--bar:light-dark(#f0f0f3,#1f1f25)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Chakra Petch",Inter,sans-serif;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,6vw,52px)}h2{font-size:22px;margin-bottom:12px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{background:var(--field);color:#fff;padding:28px 0 0}
+header p{margin:6px 0 0;max-width:62ch;opacity:.95}
+#status{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:18px 0 0}
+.pill{background:rgba(0,0,0,.22);border-radius:99px;padding:6px 14px;font-size:14px}
+.pill b{font-weight:600}
+select{font:16px Inter,sans-serif;min-height:44px;border-radius:10px;border:0;padding:0 12px;background:#fff;color:#16161a}
+select:focus-visible,button:focus-visible{outline:3px solid var(--on);outline-offset:2px}
+#stage{padding:22px 0 30px}
+svg#pad{display:block;width:100%;max-width:760px;height:auto;margin:0 auto}
+#pad .b{fill:#3a3a44;stroke:#55555f;stroke-width:2;transition:fill .05s}
+#pad .b.on{fill:var(--on);stroke:#fff}
+#pad text{fill:#fff;font:700 18px "Chakra Petch",sans-serif;text-anchor:middle;dominant-baseline:central;pointer-events:none}
+#pad .b.on+text{fill:#16161a}
+#pad .well{fill:#121216;stroke:#55555f;stroke-width:2}
+#pad .tfill{fill:var(--on)}
+#pad .tl{stroke:#16161a;stroke-width:4px;paint-order:stroke}
+#msg{text-align:center;margin:10px auto 0;font-weight:600;max-width:60ch}
+main{padding:34px 0 50px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px}
+.row{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.2em;gap:10px;align-items:center;font-size:14px;padding:3px 0}
+.row .v{text-align:end;font-variant-numeric:tabular-nums}
+.track{height:14px;background:var(--bar);border-radius:7px;position:relative;overflow:hidden}
+.track i{position:absolute;top:0;bottom:0;background:var(--field);border-radius:7px}
+.track.ax::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:2px;background:var(--line)}
+.row.on .k{color:var(--field);font-weight:600}
+.hint{color:var(--mut);font-size:14px;margin:0 0 10px}
+#log{list-style:none;margin:0;padding:0;font-size:14px;max-height:340px;overflow:auto;border-top:1px solid var(--line)}
+#log li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 6em;gap:10px;padding:7px 0;border-bottom:1px solid var(--line)}
+#log li span:last-child{color:var(--mut);text-align:end}
+#log .empty{display:block;color:var(--mut)}
+button{font:600 15px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--bar);color:var(--ink);cursor:pointer}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:6px}
+@media(prefers-reduced-motion:reduce){#pad .b{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Controller viewer</h1>
+    <p>Connect your controller or remote, then press any button. Everything it sends shows up here live.</p>
+    <div id="status">
+      <span class="pill" id="conn">No controller yet: press a button on it</span>
+      <select id="pick" aria-label="Choose controller" hidden></select>
+    </div>
+  </div>
+  <div class="wrap" id="stage">
+    <svg id="pad" viewBox="0 0 640 400" role="img" aria-label="Live controller drawing">
+      <rect class="well" x="90" y="8" width="70" height="44" rx="10"/><rect class="tfill" id="t6" x="90" y="52" width="70" height="0" rx="10"/>
+      <rect class="well" x="480" y="8" width="70" height="44" rx="10"/><rect class="tfill" id="t7" x="480" y="52" width="70" height="0" rx="10"/>
+      <text class="tl" x="125" y="30">LT</text><text class="tl" x="515" y="30">RT</text>
+      <rect class="b" data-b="4" x="80" y="62" width="110" height="30" rx="14"/><text x="135" y="77">LB</text>
+      <rect class="b" data-b="5" x="450" y="62" width="110" height="30" rx="14"/><text x="505" y="77">RB</text>
+      <path fill="var(--pad)" stroke="#55555f" stroke-width="3" d="M150 100 H490 C560 100 600 150 615 230 C630 315 610 385 555 390 C505 395 480 340 450 305 H190 C160 340 135 395 85 390 C30 385 10 315 25 230 C40 150 80 100 150 100 Z"/>
+      <circle class="well" cx="160" cy="185" r="46"/><circle class="b" data-b="10" id="ls" cx="160" cy="185" r="28"/><text id="lst" x="160" y="185">L</text>
+      <circle class="well" cx="400" cy="275" r="46"/><circle class="b" data-b="11" id="rs" cx="400" cy="275" r="28"/><text id="rst" x="400" y="275">R</text>
+      <rect class="b" data-b="12" x="222" y="218" width="30" height="34" rx="5"/>
+      <rect class="b" data-b="13" x="222" y="292" width="30" height="34" rx="5"/>
+      <rect class="b" data-b="14" x="184" y="255" width="34" height="34" rx="5"/>
+      <rect class="b" data-b="15" x="256" y="255" width="34" height="34" rx="5"/>
+      <circle class="b" data-b="3" cx="480" cy="145" r="22"/><text x="480" y="145">Y</text>
+      <circle class="b" data-b="2" cx="438" cy="187" r="22"/><text x="438" y="187">X</text>
+      <circle class="b" data-b="1" cx="522" cy="187" r="22"/><text x="522" y="187">B</text>
+      <circle class="b" data-b="0" cx="480" cy="229" r="22"/><text x="480" y="229">A</text>
+      <rect class="b" data-b="8" x="250" y="160" width="44" height="22" rx="11"/>
+      <rect class="b" data-b="9" x="346" y="160" width="44" height="22" rx="11"/>
+      <circle class="b" data-b="16" cx="320" cy="215" r="20"/>
+    </svg>
+    <p id="msg">Waiting for a controller. Browsers only show a controller after you press one of its buttons.</p>
+  </div>
+</header>
+<main class="wrap">
+  <div class="cols">
+    <section><h2>Buttons</h2><p class="hint">Every button the controller reports, with how hard it is pressed.</p><div id="btns"><p class="hint">None yet.</p></div></section>
+    <section><h2>Sticks and axes</h2><p class="hint">From −1 to 1. The middle line is resting.</p><div id="axes"><p class="hint">None yet.</p></div></section>
+    <section>
+      <div class="bar"><h2>Key presses</h2><button id="clear" type="button">Clear</button></div>
+      <p class="hint">Many TV and media remotes act like a keyboard. Click this page once so it can hear them, then press keys on the remote.</p>
+      <ul id="log"><li class="empty">Nothing pressed yet.</li></ul>
+    </section>
+  </div>
+</main>
+<script>
+{
+const $ = id => document.getElementById(id);
+const BN = ['A','B','X','Y','LB','RB','LT','RT','Back','Start','L stick','R stick','D-pad up','D-pad down','D-pad left','D-pad right','Home'];
+const AN = ['Left X','Left Y','Right X','Right Y'];
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let sel = null, blocked = false, built = '';
+let keys = [];
+
+function pads(){
+  try { return [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(Boolean); }
+  catch(e){ blocked = true; return []; }
+}
+
+function fillPick(list){
+  const pick = $('pick');
+  const sig = list.map(p => p.index + p.id).join('|');
+  if (pick.dataset.sig === sig) return;
+  pick.dataset.sig = sig;
+  pick.innerHTML = list.map(p => `<option value="${p.index}">${esc(p.id)}</option>`).join('');
+  pick.hidden = list.length < 2;
+  if (!list.some(p => p.index === sel)) sel = list.length ? list[0].index : null;
+  pick.value = sel ?? '';
+}
+
+function build(p){
+  const k = p.index + ':' + p.buttons.length + ':' + p.axes.length;
+  if (k === built) return;
+  built = k;
+  const std = p.mapping === 'standard';
+  $('btns').innerHTML = p.buttons.map((b,i) => `<div class="row" id="br${i}"><span class="k">${std && BN[i] ? BN[i] : 'Button ' + i}</span><span class="track"><i style="left:0;width:0"></i></span><span class="v">0.00</span></div>`).join('') || '<p class="hint">This controller reports no buttons.</p>';
+  $('axes').innerHTML = p.axes.map((a,i) => `<div class="row" id="ar${i}"><span class="k">${std && AN[i] ? AN[i] : 'Axis ' + i}</span><span class="track ax"><i style="left:50%;width:0"></i></span><span class="v">0.00</span></div>`).join('') || '<p class="hint">This controller reports no axes.</p>';
+}
+
+function draw(p){
+  build(p);
+  const std = p.mapping === 'standard';
+  $('conn').innerHTML = `<b>${esc(p.id)}</b> · ${p.buttons.length} buttons · ${p.axes.length} axes · ${std ? 'standard layout' : 'non-standard layout'}`;
+  $('msg').textContent = std ? 'Connected. Press buttons and move the sticks.' : 'Connected, but this device uses its own layout, so the drawing may not match. The lists below show exactly what it sends.';
+  p.buttons.forEach((b,i) => {
+    const r = $('br' + i); if (!r) return;
+    r.classList.toggle('on', b.pressed);
+    r.querySelector('i').style.width = (b.value * 100) + '%';
+    r.querySelector('.v').textContent = b.value.toFixed(2);
+    const el = document.querySelector(`#pad [data-b="${i}"]`);
+    if (el) el.classList.toggle('on', std && b.pressed);
+  });
+  p.axes.forEach((a,i) => {
+    const r = $('ar' + i); if (!r) return;
+    const bar = r.querySelector('i');
+    bar.style.left = (a < 0 ? 50 + a * 50 : 50) + '%';
+    bar.style.width = Math.abs(a) * 50 + '%';
+    r.querySelector('.v').textContent = a.toFixed(2);
+  });
+  const ax = i => std ? (p.axes[i] || 0) : 0;
+  stick('ls', 'lst', 160, 185, ax(0), ax(1));
+  stick('rs', 'rst', 400, 275, ax(2), ax(3));
+  for (const t of [6,7]) {
+    const v = std && p.buttons[t] ? p.buttons[t].value : 0;
+    const h = 44 * v;
+    $('t' + t).setAttribute('y', 52 - h);
+    $('t' + t).setAttribute('height', h);
+  }
+}
+
+function stick(c, t, x, y, dx, dy){
+  const nx = x + dx * 18, ny = y + dy * 18;
+  $(c).setAttribute('cx', nx); $(c).setAttribute('cy', ny);
+  $(t).setAttribute('x', nx); $(t).setAttribute('y', ny);
+}
+
+function idle(){
+  built = '';
+  $('conn').textContent = 'No controller yet: press a button on it';
+  $('msg').textContent = blocked
+    ? 'This browser window is not allowed to read controllers. Open the file controller-viewer.html directly in Chrome, Edge or Firefox instead.'
+    : 'Waiting for a controller. Browsers only show a controller after you press one of its buttons.';
+  document.querySelectorAll('#pad .on').forEach(e => e.classList.remove('on'));
+  $('btns').innerHTML = $('axes').innerHTML = '<p class="hint">None yet.</p>';
+  stick('ls','lst',160,185,0,0); stick('rs','rst',400,275,0,0);
+}
+
+let wasOn = null;
+function loop(){
+  const list = pads();
+  fillPick(list);
+  const p = list.find(g => g.index === sel);
+  if (p) { draw(p); wasOn = true; }
+  else if (wasOn !== false) { idle(); wasOn = false; }
+  requestAnimationFrame(loop);
+}
+
+function renderLog(){
+  $('log').innerHTML = keys.length
+    ? keys.map(k => `<li><span>${esc(k.key)}</span><span>${esc(k.code)}</span><span>${esc(k.t)}</span></li>`).join('')
+    : '<li class="empty">Nothing pressed yet.</li>';
+}
+
+addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('select,button')) return;
+  const d = new Date();
+  keys.unshift({ key: e.key === ' ' ? 'Space' : e.key, code: e.code || '(no code)', t: d.toLocaleTimeString() });
+  keys = keys.slice(0, 60);
+  renderLog();
+  if (/^(Arrow|Media|Audio|Browser)/.test(e.key) || e.key === ' ') e.preventDefault();
+});
+
+$('pick').addEventListener('change', e => { sel = +e.target.value; built = ''; });
+$('clear').addEventListener('click', () => { keys = []; renderLog(); });
+addEventListener('gamepadconnected', e => { if (sel === null) sel = e.gamepad.index; });
+
+const hot = window.claude?.hot;
+hot?.snapshot(() => ({ keys }));
+const start = d => { keys = Array.isArray(d?.keys) ? d.keys : []; renderLog(); loop(); };
+hot?.ready ? hot.ready(start) : start({});
+}
+</script>
+</body>
