@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ragdoll walker</title>
-<meta name="claude:search" content="Ragdoll walker test game: a physics ragdoll that walks or runs from a RadioMaster TX12 joystick (USB HID gamepad), with keyboard fallback, stick meter and walk/run thresholds">
+<meta name="claude:search" content="Ragdoll walker game: a physics ragdoll steered with both RadioMaster TX12 sticks (USB HID gamepad). Right stick sets speed continuously from shuffle to sprint; left stick moves his centre of mass to crouch, stand tall, lean into a run or lean back to brake, and he falls if he leans too far. Keyboard fallback, balance meter and speed gauge HUD">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
@@ -53,11 +53,13 @@
     padding: 18px clamp(14px, 4vw, 40px) 32px;
     max-width: 1200px; margin: 0 auto;
   }
-  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+  @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); } }
   section {
     background: var(--card); border: 1px solid var(--line); border-radius: 14px;
     padding: 16px 18px;
+    min-width: 0; overflow-wrap: anywhere;
   }
+  #controls { max-width: 100%; overflow-x: auto; }
   section h2 { margin: 0 0 8px; font-size: 18px; font-weight: 800; }
   .how ol { margin: 0; padding-left: 20px; color: var(--muted); }
   .how li { margin: 4px 0; }
@@ -72,10 +74,10 @@
 <body>
 <header>
   <h1>Ragdoll <span>walker</span></h1>
-  <p>Steer a wobbly ragdoll with your TX12 stick.</p>
+  <p>Steer a wobbly ragdoll with both TX12 sticks.</p>
 </header>
 
-<div id="stage-wrap"><canvas id="stage" aria-label="Ragdoll figure walking on a ground with distance markers"></canvas></div>
+<div id="stage-wrap"><canvas id="stage" aria-label="Ragdoll figure walking on a ground with distance markers, with speed, centre-of-mass and balance readouts"></canvas></div>
 
 <main>
   <section>
@@ -86,14 +88,18 @@
     <h2>How to play</h2>
     <ol>
       <li>Plug in the TX12 by USB and choose <b>USB Joystick (HID)</b>.</li>
-      <li>Push the stick <b>halfway</b> to walk, <b>all the way</b> to run.</li>
-      <li>Stop dead from a full run and he trips — he gets back up.</li>
-      <li>No radio? <kbd>←</kbd> <kbd>→</kbd> to walk, hold <kbd>Shift</kbd> to run.</li>
+      <li><b>Right stick</b>: move — push further to go faster, from a shuffle to a sprint.</li>
+      <li><b>Left stick up/down</b>: stand tall / crouch.</li>
+      <li><b>Left stick left/right</b>: lean — into your direction to charge (he speeds up), away to brake.</li>
+      <li>Lean too far and he falls: leaning in at a slow walk faceplants, leaning back at a sprint lands him on his back. Standing still he takes up to two catch steps first.</li>
+      <li>Let go of the stick at a run and he stumbles and falls — lean back as you let go to skid to a stop. He always gets back up.</li>
+      <li>No radio? <kbd>←</kbd> <kbd>→</kbd> move (<kbd>Shift</kbd> faster), <kbd>W</kbd> <kbd>S</kbd> height, <kbd>A</kbd> <kbd>D</kbd> lean.</li>
     </ol>
   </section>
 </main>
 
 <script src="input.js"></script>
+<script src="hud.js"></script>
 <script src="game.js"></script>
 </body>
 </html>
