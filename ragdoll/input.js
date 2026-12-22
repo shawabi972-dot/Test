@@ -24,10 +24,12 @@
 
   var settings = {
     padId: '',                  // '' = auto (the controller you last moved), else a gamepad id
-    move: { axis: 0, invert: false, centre: 0 },
-    lean: { axis: 3, invert: false, centre: 0 },
-    height: { axis: 2, invert: false }
+    calibrated: false,          // true once the calibration panel has been completed
+    move: { axis: 0, invert: false, centre: 0, min: -1, max: 1 },
+    lean: { axis: 3, invert: false, centre: 0, min: -1, max: 1 },
+    height: { axis: 2, invert: false, min: -1, max: 1 }
   };
+  var calOpen = false;          // calibration panel is showing: the game gets neutral input
   var blocked = false;          // navigator.getGamepads threw (sandboxed iframe etc.)
   var keys = { left: false, right: false, shift: false, up: false, down: false, leanL: false, leanR: false };
   var smoothers = { move: { value: 0, t: 0, key: '' }, lean: { value: 0, t: 0, key: '' } };
@@ -52,7 +54,10 @@
     if (validAxis(s.axis)) r.axis = Math.floor(s.axis);
     if (typeof s.invert === 'boolean') r.invert = s.invert;
     if (role !== 'height' && typeof s.centre === 'number' && isFinite(s.centre)) r.centre = clamp(s.centre, -0.5, 0.5);
+    if (typeof s.min === 'number' && typeof s.max === 'number' && isFinite(s.min) && isFinite(s.max) &&
+        s.min >= -1.5 && s.max <= 1.5 && s.max - s.min >= 0.3) { r.min = s.min; r.max = s.max; }
   }
+  function resetRange(role) { settings[role].min = -1; settings[role].max = 1; }
   function load() {
     var raw = null;
     try { raw = window.localStorage.getItem(STORE_KEY); } catch (e) { return; }
@@ -62,6 +67,7 @@
         if (s && typeof s === 'object') {
           ROLES.forEach(function (r) { applyRole(r, s[r]); });
           if (typeof s.padId === 'string') settings.padId = s.padId.slice(0, 200);
+          if (s.calibrated === true) settings.calibrated = true;
         }
         return;
       }
@@ -77,11 +83,16 @@
       window.localStorage.setItem(STORE_KEY, JSON.stringify({
         v: 2,
         padId: settings.padId,
-        move: { axis: settings.move.axis, invert: settings.move.invert, centre: settings.move.centre },
-        lean: { axis: settings.lean.axis, invert: settings.lean.invert, centre: settings.lean.centre },
-        height: { axis: settings.height.axis, invert: settings.height.invert }
+        calibrated: settings.calibrated,
+        move: roleOut('move'), lean: roleOut('lean'), height: roleOut('height')
       }));
     } catch (e) { /* ignore */ }
+  }
+
+  function roleOut(role) {
+    var r = settings[role], o = { axis: r.axis, invert: r.invert, min: r.min, max: r.max };
+    if (role !== 'height') o.centre = r.centre;
+    return o;
   }
 
   // ---------- gamepad access ----------
@@ -148,13 +159,22 @@
     return ax;
   }
 
-  // Centre-calibrate and rescale so each side still reaches +-1.
-  function calibrate(raw, c, invert) {
-    var v;
-    if (raw >= c) v = (1 - c) > 1e-6 ? (raw - c) / (1 - c) : 0;
-    else v = (1 + c) > 1e-6 ? (raw - c) / (1 + c) : 0;
+  // Centre-calibrate and rescale with the measured range so each side reaches exactly +-1.
+  function calibrate(raw, r) {
+    var c = r.centre || 0, lo = r.min, hi = r.max, v;
+    if (!(hi - c > 0.05)) hi = 1;
+    if (!(c - lo > 0.05)) lo = -1;
+    v = raw >= c ? (raw - c) / (hi - c) : (raw - c) / (c - lo);
     v = clamp(v, -1, 1);
-    return invert ? -v : v;
+    return r.invert ? -v : v;
+  }
+  // Throttle (no spring): measured bottom -> -1, measured top -> +1, middle -> 0.
+  function heightValue(raw, r) {
+    var lo = r.min, hi = r.max, v;
+    v = (hi - lo > 0.3) ? 2 * (raw - lo) / (hi - lo) - 1 : raw;
+    v = clamp(v, -1, 1);
+    if (r.invert) v = -v;
+    return Math.abs(v) < HEIGHT_SNAP ? 0 : v;
   }
 
   // Continuous deadzone: 0 inside, then ramps from 0 at the edge to 1 at full throw.
@@ -250,7 +270,7 @@
     if (pad && !moveHeld()) {
       var mAx = roleAxis(pad, 'move'), m = settings.move;
       var mRaw = axisValue(pad, mAx);
-      var mv = smoothed('move', calibrate(mRaw, m.centre, m.invert), 'pad:' + pad.index + ':' + mAx + ':' + m.invert);
+      var mv = smoothed('move', calibrate(mRaw, m), 'pad:' + pad.index + ':' + mAx + ':' + m.invert);
       out.move.axis = mAx; out.move.raw = mRaw; out.move.x = remap(mv, DEADZONE);
     } else if (out.source === 'keyboard') {
       var kx = kbMove();
@@ -262,7 +282,7 @@
 
     if (pad && !leanHeld()) {
       var lAx = roleAxis(pad, 'lean'), l = settings.lean;
-      var lv = smoothed('lean', calibrate(axisValue(pad, lAx), l.centre, l.invert), 'pad:' + pad.index + ':' + lAx + ':' + l.invert);
+      var lv = smoothed('lean', calibrate(axisValue(pad, lAx), l), 'pad:' + pad.index + ':' + lAx + ':' + l.invert);
       out.com.axisX = lAx; out.com.x = remap(lv, COM_DEADZONE);
     } else if (out.source === 'keyboard') {
       var kl = kbLean();
@@ -275,14 +295,13 @@
     if (pad && !heightHeld()) {
       // Throttle has no spring: no smoothing back toward 0, no deadzone beyond a tiny snap.
       var hAx = roleAxis(pad, 'height');
-      var hv = clamp(axisValue(pad, hAx), -1, 1);
-      if (settings.height.invert) hv = -hv;
-      if (Math.abs(hv) < HEIGHT_SNAP) hv = 0;
+      var hv = heightValue(axisValue(pad, hAx), settings.height);
       out.com.axisY = hAx; out.com.y = hv;
     } else if (out.source === 'keyboard') {
       out.com.y = kbHeight();
     }
 
+    if (calOpen) { out.move.x = 0; out.com.x = 0; out.com.y = 0; }
     out.move.x = noNegZero(clamp(out.move.x, -1, 1));
     out.com.x = noNegZero(clamp(out.com.x, -1, 1));
     out.com.y = noNegZero(clamp(out.com.y, -1, 1));
@@ -311,6 +330,7 @@
 
   function selectAxis(role, ax) {
     settings[role].axis = ax;
+    resetRange(role);
     var pad = lastPad || findPad();
     if (role !== 'height' && pad) {
       if (!setCentreFrom(pad, role, false)) settings[role].centre = 0;
@@ -381,6 +401,7 @@
       return;
     }
     settings[role].axis = best;
+    resetRange(role);
     var other = shared ? usedBy(best, role) : null;
     var extra = other ? ' (' + ROLE_NAME[other] + ' uses it too: nothing else moved.)' : '';
     if (role === 'height') {
@@ -458,7 +479,38 @@
     '.si-dot{position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;',
     'background:currentColor;box-shadow:0 0 0 2px rgba(128,128,128,.6)}',
     '.si-read{font-size:14px;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}',
-    '.si-read b{font-weight:700}'
+    '.si-read b{font-weight:700}',
+    '.si-cal-open{background:#ff5a1f;color:#fff;border-color:#ff5a1f;font-weight:700}',
+    '.si-cal-back{position:fixed;inset:0;z-index:1000;background:rgba(10,14,18,.72);display:flex;align-items:center;justify-content:center;padding:12px;overflow:auto}',
+    '.si-cal{background:#1b1f24;color:#fff;border-radius:16px;width:min(560px,100%);max-height:calc(100vh - 24px);overflow:auto;padding:18px 18px 14px;box-shadow:0 20px 60px rgba(0,0,0,.5);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;box-sizing:border-box}',
+    '.si-cal *{box-sizing:border-box;min-width:0}',
+    '.si-cal-count{margin:0;color:#ff8a5c;font-size:13px;font-weight:700}',
+    '.si-cal-title{margin:2px 0 10px;font-size:22px;line-height:1.15}',
+    '.si-cal-art{display:block;width:100%;max-width:300px;height:auto;margin:0 auto 10px}',
+    '.si-cal-say{font-size:19px;font-weight:700;margin:0 0 4px}',
+    '.si-cal-sub{color:#b9c2cc;font-size:14px;margin:0 0 10px}',
+    '.si-cal-live{margin:0 0 12px}',
+    '.si-cal-row{display:grid;grid-template-columns:7.2em minmax(0,1fr) 3.6em;gap:8px;align-items:center;font-size:13px;color:#8a939d;padding:2px 0}',
+    '.si-cal-row.on{color:#fff;font-weight:700}',
+    '.si-cal-track{position:relative;height:12px;border-radius:6px;background:#2a3038;overflow:hidden}',
+    '.si-cal-track::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:#4a535e}',
+    '.si-cal-rng{position:absolute;top:0;bottom:0;background:rgba(255,90,31,.35)}',
+    '.si-cal-mk{position:absolute;top:1px;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:#8a939d}',
+    '.si-cal-row.on .si-cal-mk{background:#ff5a1f}',
+    '.si-cal-val{text-align:end;font-variant-numeric:tabular-nums}',
+    '.si-cal-lab{margin:0 0 4px;font-size:13px;font-weight:700;color:#fff}',
+    '.si-cal-test{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}',
+    '.si-cal-speed{position:relative;height:18px;border-radius:9px;background:#2a3038;overflow:hidden;margin:0 0 4px}',
+    '.si-cal-speed i{position:absolute;top:0;bottom:0;background:#ff5a1f}',
+    '.si-cal-box{position:relative;width:130px;height:130px;border-radius:12px;background:#141a20;border:1px solid #3c444e;',
+    'background-image:linear-gradient(#3c444e,#3c444e),linear-gradient(#3c444e,#3c444e);background-size:1px 100%,100% 1px;background-position:center;background-repeat:no-repeat}',
+    '.si-cal-box b{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#ff5a1f}',
+    '.si-cal-btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}',
+    '.si-cal .si-btn{color:#fff;background:#2a3038;border:1px solid #4a535e}',
+    '.si-cal .si-cal-go{background:#ff5a1f;border-color:#ff5a1f;font-weight:700;min-width:7em}',
+    '.si-cal .si-btn:disabled{opacity:.45;cursor:default}',
+    '.si-cal .si-btn:focus-visible{outline:3px solid #fff;outline-offset:2px}',
+    '@media (prefers-reduced-motion: no-preference){.si-cal-mk,.si-cal-box b{transition:left .05s linear,top .05s linear}}'
   ].join('');
 
   function injectStyle() {
@@ -557,6 +609,14 @@
     devLabel.setAttribute('for', 'si-device');
     devRow.appendChild(devLabel); devRow.appendChild(devSel);
     panel.appendChild(devRow);
+
+    var calRow = el('div', 'si-row');
+    var calBtn = el('button', 'si-btn si-cal-open', 'Calibrate controller');
+    calBtn.type = 'button';
+    calBtn.addEventListener('click', openCalibration);
+    calRow.appendChild(calBtn);
+    calRow.appendChild(el('span', 'si-gs', 'Step-by-step: tells the game which stick is which.'));
+    panel.appendChild(calRow);
     devSel.addEventListener('change', function () {
       settings.padId = devSel.value === '__auto' ? '' : devSel.value;
       save();
@@ -728,6 +788,8 @@
     if (pad) { detectStep(pad); settleStep(pad); }
     updateAxisOptions(pad, t);
     updateDevices();
+    if (cal) calStep();
+    else if (pad && !settings.calibrated && !ui.autoOffered) { ui.autoOffered = true; openCalibration(); }
 
     var status, hint;
     if (blocked && r.source !== 'keyboard') {
@@ -786,6 +848,306 @@
     }
   }
 
+
+  // ---------- calibration panel (step-by-step) ----------
+  var CAL_STEPS = [
+    { key: 'intro' },
+    { key: 'move', stick: 'right', axis: 'x', title: 'Right stick: speed',
+      wiggle: 'Move the RIGHT stick all the way LEFT and RIGHT a few times.', hold: 'Now hold the RIGHT stick all the way RIGHT.', exclude: [] },
+    { key: 'height', stick: 'left', axis: 'y', title: 'Left stick up/down: crouch and stand tall',
+      wiggle: 'Move the LEFT stick all the way UP and DOWN a few times.', hold: 'Now hold the LEFT stick all the way UP.', exclude: ['move'] },
+    { key: 'lean', stick: 'left', axis: 'x', title: 'Left stick left/right: lean',
+      wiggle: 'Move the LEFT stick all the way LEFT and RIGHT a few times.', hold: 'Now hold the LEFT stick all the way RIGHT.', exclude: ['move', 'height'] },
+    { key: 'centre', title: 'Centre' },
+    { key: 'test', title: 'Try it' }
+  ];
+  var cal = null;
+  var SVGNS = 'http://www.w3.org/2000/svg';
+
+  function copyRoles(src) {
+    var o = {};
+    ROLES.forEach(function (r) { o[r] = JSON.parse(JSON.stringify(src[r])); });
+    return o;
+  }
+
+  // Two gimbals; the one to use is highlighted with arrows in the direction to move.
+  function stickArt(step) {
+    var svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 240 110');
+    svg.setAttribute('class', 'si-cal-art');
+    svg.setAttribute('aria-hidden', 'true');
+    function add(tag, at) { var e = document.createElementNS(SVGNS, tag); for (var k in at) e.setAttribute(k, at[k]); svg.appendChild(e); return e; }
+    add('rect', { x: 4, y: 4, width: 232, height: 102, rx: 22, fill: '#2a3038', stroke: '#3c444e', 'stroke-width': 2 });
+    var spots = { left: 66, right: 174 };
+    ['left', 'right'].forEach(function (side) {
+      var cx = spots[side], on = step.stick === side || step.key === 'centre' || step.key === 'test';
+      add('rect', { x: cx - 32, y: 23, width: 64, height: 64, rx: 10, fill: '#141a20', stroke: on ? '#ff5a1f' : '#3c444e', 'stroke-width': on ? 3 : 2 });
+      add('circle', { cx: cx, cy: 55, r: 10, fill: on ? '#ff5a1f' : '#59626d' });
+      var t = add('text', { x: cx, y: 102, 'text-anchor': 'middle', fill: on ? '#fff' : '#8a939d', 'font-size': 11, 'font-weight': 700 });
+      t.textContent = side === 'left' ? 'LEFT' : 'RIGHT';
+      if (step.stick === side) {
+        var pts = step.axis === 'x' ? [[cx - 20, 55, cx - 28, 55], [cx + 20, 55, cx + 28, 55]] : [[cx, 35, cx, 27], [cx, 75, cx, 83]];
+        pts.forEach(function (q) {
+          add('line', { x1: q[0], y1: q[1], x2: q[2], y2: q[3], stroke: '#fff', 'stroke-width': 3, 'stroke-linecap': 'round' });
+        });
+        var hx = step.axis === 'x' ? [[cx - 28, 55, -1, 0], [cx + 28, 55, 1, 0]] : [[cx, 27, 0, -1], [cx, 83, 0, 1]];
+        hx.forEach(function (h) {
+          var x = h[0], y = h[1], dx = h[2], dy = h[3];
+          add('path', { d: 'M' + (x + dx * 4) + ' ' + (y + dy * 4) + ' L' + (x - dy * 5 - dx * 3) + ' ' + (y + dx * 5 - dy * 3) + ' L' + (x + dy * 5 - dx * 3) + ' ' + (y - dx * 5 - dy * 3) + ' Z', fill: '#fff' });
+        });
+      }
+    });
+    return svg;
+  }
+
+  function openCalibration() {
+    if (!ui || cal) return;
+    calOpen = true;
+    detect = null; settle = null;
+    var back = el('div', 'si-cal-back');
+    var box = el('div', 'si-cal');
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-labelledby', 'si-cal-title');
+    var head = el('div', 'si-cal-head');
+    var count = el('p', 'si-cal-count');
+    var title = el('h2', 'si-cal-title'); title.id = 'si-cal-title';
+    head.appendChild(count); head.appendChild(title);
+    var artWrap = el('div', 'si-cal-artwrap');
+    var say = el('p', 'si-cal-say'); say.setAttribute('aria-live', 'polite');
+    var sub = el('p', 'si-cal-sub');
+    var live = el('div', 'si-cal-live');
+    var btns = el('div', 'si-cal-btns');
+    var cancel = el('button', 'si-btn si-cal-ghost', 'Cancel'); cancel.type = 'button';
+    var skip = el('button', 'si-btn si-cal-ghost', 'Skip this stick'); skip.type = 'button';
+    var next = el('button', 'si-btn si-cal-go', 'Start'); next.type = 'button';
+    btns.appendChild(cancel); btns.appendChild(skip); btns.appendChild(next);
+    [head, artWrap, say, sub, live, btns].forEach(function (n) { box.appendChild(n); });
+    back.appendChild(box);
+    document.body.appendChild(back);
+
+    cal = { back: back, box: box, count: count, title: title, artWrap: artWrap, say: say, sub: sub, live: live,
+            next: next, skip: skip, cancel: cancel, i: 0, draft: copyRoles(settings), bars: null, nbars: -1,
+            prevFocus: document.activeElement };
+    cancel.addEventListener('click', function () { closeCalibration(false); });
+    skip.addEventListener('click', function () { calGo(CAL_STEPS[cal.i].key === 'test' ? 1 : cal.i + 1); });
+    next.addEventListener('click', function () { calNext(); });
+    back.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); closeCalibration(false); }
+      if (e.key === 'Tab') {   // keep focus inside the panel
+        var f = [cancel, skip, next].filter(function (b) { return !b.hidden && !b.disabled; });
+        if (!f.length) return;
+        var first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      }
+    });
+    calGo(0);
+  }
+
+  function closeCalibration(keep) {
+    if (!cal) return;
+    if (keep) {
+      ROLES.forEach(function (r) { settings[r] = cal.draft[r]; });
+      settings.calibrated = true;
+      save();
+      syncControls();
+      flash('Calibration saved.');
+    }
+    var pf = cal.prevFocus;
+    cal.back.parentNode && cal.back.parentNode.removeChild(cal.back);
+    cal = null;
+    calOpen = false;
+    resetSmooth('move', 0, 'none'); resetSmooth('lean', 0, 'none');
+    if (pf && pf.focus) try { pf.focus(); } catch (e) { /* ignore */ }
+  }
+
+  function calGo(i) {
+    if (!cal) return;
+    cal.i = clamp(i, 0, CAL_STEPS.length - 1);
+    var st = CAL_STEPS[cal.i];
+    cal.phase = 'wiggle';
+    cal.rec = null; cal.found = -1; cal.holdSince = 0; cal.foundAt = 0;
+    cal.stable = null;
+    cal.prev = null;
+    cal.count.textContent = st.key === 'intro' ? 'Controller calibration' : 'Step ' + cal.i + ' of ' + (CAL_STEPS.length - 1);
+    cal.title.textContent = st.key === 'intro' ? 'Teach the game your sticks' : st.title;
+    while (cal.artWrap.firstChild) cal.artWrap.removeChild(cal.artWrap.firstChild);
+    cal.artWrap.appendChild(stickArt(st));
+    cal.skip.hidden = !(st.key === 'move' || st.key === 'height' || st.key === 'lean' || st.key === 'test');
+    cal.skip.textContent = st.key === 'test' ? 'Start over' : 'Skip this stick';
+    cal.next.hidden = false; cal.next.disabled = false;
+    if (st.key === 'intro') { cal.next.textContent = 'Start'; }
+    else if (st.key === 'test') { cal.next.textContent = 'Save'; }
+    else if (st.key === 'centre') { cal.next.textContent = 'Use these centres'; cal.next.disabled = true; }
+    else { cal.next.textContent = 'Next'; cal.next.disabled = true; }
+    cal.nbars = -1;
+    try { (cal.next.disabled ? cal.cancel : cal.next).focus(); } catch (e) { /* ignore */ }
+  }
+
+  function calNext() {
+    if (!cal) return;
+    var st = CAL_STEPS[cal.i];
+    if (st.key === 'test') { closeCalibration(true); return; }
+    if (st.key === 'test' || st.key === 'intro') { calGo(cal.i + 1); return; }
+    if (st.key === 'centre') { calCommitCentre(); return; }
+    if (cal.phase === 'done') calGo(cal.i + 1);
+  }
+
+  function calCommitCentre() {
+    var p = lastPad;
+    ['move', 'lean'].forEach(function (r) {
+      var d = cal.draft[r];
+      if (p) d.centre = clamp(axisValue(p, d.axis), -0.3, 0.3);
+    });
+    calGo(cal.i + 1);
+  }
+
+  // Live bars for every axis; the one being taught is highlighted with its recorded range.
+  function calBars(pad, hi) {
+    var n = pad && pad.axes ? pad.axes.length : 0;
+    if (n !== cal.nbars) {
+      cal.nbars = n;
+      while (cal.live.firstChild) cal.live.removeChild(cal.live.firstChild);
+      cal.bars = [];
+      if (!n) { cal.live.appendChild(el('p', 'si-cal-sub', 'No controller seen yet: press a button or move a stick on it.')); }
+      for (var i = 0; i < n; i++) {
+        var row = el('div', 'si-cal-row');
+        var lab = el('span', 'si-cal-lab', 'Axis ' + i);
+        var tr = el('span', 'si-cal-track');
+        var rng = el('i', 'si-cal-rng'), mk = el('b', 'si-cal-mk');
+        tr.appendChild(rng); tr.appendChild(mk);
+        var val = el('span', 'si-cal-val', '');
+        row.appendChild(lab); row.appendChild(tr); row.appendChild(val);
+        cal.live.appendChild(row);
+        cal.bars.push({ row: row, lab: lab, rng: rng, mk: mk, val: val });
+      }
+    }
+    for (var j = 0; j < n; j++) {
+      var b = cal.bars[j], v = clamp(axisValue(pad, j), -1, 1);
+      b.mk.style.left = ((v + 1) * 50) + '%';
+      setText(b.val, (v >= 0 ? '+' : '\u2212') + Math.abs(v).toFixed(2));
+      var tag = '';
+      ROLES.forEach(function (r) { if (cal.draft[r].axis === j && cal.i > ROLES.indexOf(r) + 1 && CAL_STEPS[cal.i].key !== 'intro') tag = ROLE_NAME[r]; });
+      setText(b.lab, 'Axis ' + j + (tag ? ' \u00b7 ' + tag : ''));
+      var on = j === hi;
+      b.row.classList.toggle('on', on);
+      if (on && cal.rec) {
+        var lo = clamp(cal.rec.min[j], -1, 1), up = clamp(cal.rec.max[j], -1, 1);
+        b.rng.style.left = ((lo + 1) * 50) + '%'; b.rng.style.width = ((up - lo) * 50) + '%';
+      } else { b.rng.style.width = '0'; }
+    }
+  }
+
+  function calStep() {
+    if (!cal) return;
+    var pad = lastPad, st = CAL_STEPS[cal.i], t = now();
+    var hi = -1;
+    if (st.key === 'intro') {
+      setText(cal.say, pad ? 'Found: ' + String(pad.id || 'controller') : 'Press a button or move a stick on your controller.');
+      setText(cal.sub, 'You will move each stick when asked. Takes about 30 seconds. The ragdoll stands still meanwhile.');
+      cal.next.disabled = !pad;
+    } else if (st.key === 'move' || st.key === 'height' || st.key === 'lean') {
+      if (!pad) { setText(cal.say, 'Controller not seen: press a button on it.'); calBars(null, -1); return; }
+      var n = pad.axes ? pad.axes.length : 0;
+      if (!cal.rec || cal.rec.min.length !== n) {
+        cal.rec = { min: [], max: [], start: t };
+        for (var i = 0; i < n; i++) { var v0 = axisValue(pad, i); cal.rec.min.push(v0); cal.rec.max.push(v0); }
+      }
+      for (var k = 0; k < n; k++) {
+        var v = axisValue(pad, k);
+        if (v < cal.rec.min[k]) cal.rec.min[k] = v;
+        if (v > cal.rec.max[k]) cal.rec.max[k] = v;
+      }
+      var taken = st.exclude.map(function (r) { return cal.draft[r].axis; });
+      var best = -1, bestR = 0;
+      for (var a = 0; a < n; a++) {
+        if (taken.indexOf(a) >= 0) continue;
+        var r = cal.rec.max[a] - cal.rec.min[a];
+        if (r > bestR) { bestR = r; best = a; }
+      }
+      hi = best;
+      if (cal.phase === 'wiggle') {
+        setText(cal.say, st.wiggle);
+        setText(cal.sub, bestR > 0.4 ? 'Seeing it on axis ' + best + '\u2026 keep going, all the way to both ends.' : 'Waiting for movement\u2026');
+        if (bestR >= 1.2) {
+          if (!cal.foundAt || cal.found !== best) { cal.found = best; cal.foundAt = t; }
+          if (t - cal.foundAt > 700) { cal.phase = 'hold'; cal.holdSince = 0; }
+        }
+      } else if (cal.phase === 'hold') {
+        hi = cal.found;
+        var lo = cal.rec.min[hi], up = cal.rec.max[hi], mid = (lo + up) / 2, half = (up - lo) / 2;
+        var cur = axisValue(pad, hi);
+        setText(cal.say, st.hold);
+        setText(cal.sub, 'So the game knows which way is which.');
+        if (Math.abs(cur - mid) > half * 0.7) {
+          if (!cal.holdSince) cal.holdSince = t;
+          if (t - cal.holdSince > 400) {
+            var d = cal.draft[st.key];
+            d.axis = hi; d.min = lo; d.max = up;
+            d.invert = cur < mid;          // held RIGHT/UP should read positive
+            if (st.key !== 'height') d.centre = 0;
+            cal.phase = 'done';
+            cal.next.disabled = false;
+            try { cal.next.focus(); } catch (e) { /* ignore */ }
+          }
+        } else cal.holdSince = 0;
+      } else {
+        hi = cal.draft[st.key].axis;
+        setText(cal.say, 'Got it: axis ' + hi + (cal.draft[st.key].invert ? ' (reversed)' : '') + '.');
+        setText(cal.sub, 'Press Next.');
+      }
+    } else if (st.key === 'centre') {
+      setText(cal.say, 'Let go of both sticks. Leave the left stick\'s up/down wherever it is.');
+      if (pad) {
+        var ax = [cal.draft.move.axis, cal.draft.lean.axis];
+        var vals = ax.map(function (q) { return axisValue(pad, q); });
+        if (!cal.stable) cal.stable = { vals: vals, since: t };
+        var moved = vals.some(function (q, ii) { return Math.abs(q - cal.stable.vals[ii]) > 0.01; });
+        if (moved) { cal.stable.vals = vals; cal.stable.since = t; }
+        var still = t - cal.stable.since;
+        var near = vals.every(function (q) { return Math.abs(q) < 0.3; });
+        setText(cal.sub, !near ? 'A stick is still pushed: let it spring back to the middle.' : still > 600 ? 'Sticks are still. Saving the middle positions\u2026' : 'Hold still\u2026');
+        cal.next.disabled = !near;
+        if (near && still > 900) { calCommitCentre(); return; }
+      }
+    } else if (st.key === 'test') {
+      setText(cal.say, 'Try it: the bar follows the right stick, the dot follows the left stick (up = up).');
+      setText(cal.sub, 'If something moves the wrong way, press Start over. Save keeps it; Cancel keeps your old settings.');
+      calPreview(pad);
+      return;
+    }
+    calBars(pad, hi);
+  }
+
+  function calPreview(pad) {
+    if (!cal.prev) {
+      while (cal.live.firstChild) cal.live.removeChild(cal.live.firstChild);
+      cal.nbars = -1;
+      var wrap = el('div', 'si-cal-test');
+      var sp = el('div', 'si-cal-speed'), spf = el('i'); sp.appendChild(spf);
+      var spl = el('p', 'si-cal-sub', '');
+      var box = el('div', 'si-cal-box'), dot = el('b');
+      box.appendChild(dot);
+      var col = el('div'); col.appendChild(el('p', 'si-cal-lab', 'Right stick: speed')); col.appendChild(sp); col.appendChild(spl);
+      var col2 = el('div'); col2.appendChild(el('p', 'si-cal-lab', 'Left stick: centre of mass')); col2.appendChild(box);
+      wrap.appendChild(col); wrap.appendChild(col2);
+      cal.live.appendChild(wrap);
+      cal.prev = { fill: spf, txt: spl, dot: dot };
+    }
+    var d = cal.draft, mx = 0, lx = 0, hy = 0;
+    if (pad) {
+      mx = remap(calibrate(axisValue(pad, d.move.axis), d.move), DEADZONE);
+      lx = remap(calibrate(axisValue(pad, d.lean.axis), d.lean), COM_DEADZONE);
+      hy = heightValue(axisValue(pad, d.height.axis), d.height);
+    }
+    cal.prev.fill.style.left = (mx < 0 ? (1 + mx) * 50 : 50) + '%';
+    cal.prev.fill.style.width = Math.abs(mx) * 50 + '%';
+    setText(cal.prev.txt, (mx === 0 ? 'Standing' : (mx < 0 ? '\u2190 ' : '\u2192 ') + Math.round(Math.abs(mx) * 100) + '%'));
+    cal.prev.dot.style.left = 'calc(9px + ' + ((lx + 1) / 2).toFixed(4) + ' * (100% - 18px))';
+    cal.prev.dot.style.top = 'calc(9px + ' + ((1 - hy) / 2).toFixed(4) + ' * (100% - 18px))';
+  }
+
   function loop() {
     try { render(); } catch (e) { /* never let the panel break the game */ if (window.console) console.error(e); }
     window.requestAnimationFrame(loop);
@@ -820,6 +1182,7 @@
     COM_DEADZONE: COM_DEADZONE,
     RUN_AT: RUN_AT,
     init: init,
-    read: read
+    read: read,
+    calibrate: function () { openCalibration(); }
   };
 })();

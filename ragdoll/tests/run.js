@@ -28,6 +28,8 @@ const median = (a) => {
 // ---------------------------------------------------------------- in-page (runs before any page script)
 function fakeTx12(opts) {
   try { localStorage.clear(); } catch (e) {}
+  // Act as a player who already calibrated with the default TX12 layout, so the calibration panel doesn't open.
+  try { localStorage.setItem('ragdoll-stick-v2', JSON.stringify({ v: 2, calibrated: true })); } catch (e) {}
 
   // Per-frame sampler of __game.state() + StickInput.read(), flags any NaN/Infinity before cloning.
   window.__samples = [];
