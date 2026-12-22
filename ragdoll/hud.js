@@ -129,9 +129,29 @@
     const sgn = isFinite(vCmd) && Math.abs(vCmd) > 1 ? Math.sign(vCmd)
       : (isFinite(velX) && Math.abs(velX) > 1 ? Math.sign(velX) : (Math.sign(moveX) || 1));
     const actualX = hasSpeed ? sgn * speedFrac : NaN;
+    // v3 jump fields (all optional)
+    const J = obj(I.jump), A = obj(S.air);
+    const airborne = S.airborne === true && phase === 'up';
+    const jumpLoad = clamp(num(J.load, num(S.jumpLoad, 0)), 0, 1);
+    const air = airborne ? {
+      t: num(A.t, NaN), height: num(A.height, NaN), maxHeight: num(A.maxHeight, NaN),
+      flips: Math.trunc(num(A.flips, 0)),
+    } : null;
+    let lastJump = null;
+    if (S.lastJump && typeof S.lastJump === 'object') {
+      const LJ = S.lastJump;
+      const landing = ['clean', 'stuck', 'hard', 'bail'].indexOf(LJ.landing) >= 0 ? LJ.landing : null;
+      if (landing) {
+        lastJump = {
+          landing, height: num(LJ.height, NaN), distance: num(LJ.distance, NaN),
+          airTime: num(LJ.airTime, NaN), flips: Math.trunc(num(LJ.flips, 0)), power: num(LJ.power, NaN),
+        };
+      }
+    }
     return {
       moveX, velX, speedFrac, actualX, phase, lean, crouch, balance, comX, comY, bX, bY, dir,
       fallDir: S.fallDir === 'forward' || S.fallDir === 'back' ? S.fallDir : null,
+      airborne, air, jumpLoad, lastJump, jumps: Math.trunc(num(S.jumps, -1)),
     };
   }
 
@@ -155,6 +175,16 @@
         : d.fallDir === 'back' ? 'fell on his back — getting up…' : 'tripped — getting up…';
     } else if (d.phase === 'rising') {
       label = 'Getting up'; color = ACCENT; sub = 'hang on…';
+    } else if (d.airborne) {
+      const f = d.air ? d.air.flips : 0;
+      label = f ? flipName(f) + '!' : 'Airborne';
+      if (f) color = '#ffd84a';
+      const a = d.air || {};
+      const parts = [];
+      if (isFinite(a.height)) parts.push(`${Math.max(0, Math.round(a.height))} px up`);
+      if (isFinite(a.maxHeight) && a.maxHeight > 0) parts.push(`peak ${Math.round(a.maxHeight)}`);
+      if (isFinite(a.t)) parts.push(`${a.t.toFixed(1)} s`);
+      sub = parts.length ? parts.join(' · ') : 'in the air';
     } else {
       const s = d.speedFrac;
       const still = s < 0.03;
@@ -190,6 +220,116 @@
     shadowText(ctx, label, L.pad, L.pad, color, 'rgba(10,30,50,0.35)');
     ctx.font = `600 ${small}px ${FONT}`;
     shadowText(ctx, sub, L.pad + 1, L.pad + big * 1.05, '#ffffff', 'rgba(5,15,25,0.7)');
+    return { x: bx, y: by, w: bw, h: bh };
+  }
+
+  // "Backflip", "Double frontflip", "4× backflip"... (+ = back, - = front)
+  function flipName(f) {
+    const n = Math.abs(f), kind = f > 0 ? 'backflip' : 'frontflip';
+    if (n === 1) return kind[0].toUpperCase() + kind.slice(1);
+    const pre = ['', '', 'Double', 'Triple', 'Quad'][n];
+    return pre ? `${pre} ${kind}` : `${n}× ${kind}`;
+  }
+
+  // ---------- jump charge (above the COM panel, only while loading) ----------
+  function drawJumpCharge(ctx, w, h, d, L, p, t) {
+    if (d.airborne || d.phase !== 'up' || !(d.jumpLoad > 0.02)) return;
+    const load = d.jumpLoad, ready = load >= 0.6;
+    const { ip, lf } = L;
+    const ch = lf + 12, cw = p.w;
+    const cx0 = p.x, cy0 = p.y - 6 - ch;
+    if (cy0 < 0) return;
+    panel(ctx, cx0, cy0, cw, ch, ch / 2);
+    ctx.font = `800 ${lf}px ${FONT}`;
+    const labW = Math.max(ctx.measureText('Jump').width, ctx.measureText('flick up!').width);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    let a = 1;
+    if (ready && !reduceMotion) a = 0.7 + 0.3 * (0.5 + 0.5 * Math.sin(t / 110));
+    ctx.globalAlpha = a;
+    ctx.fillStyle = ready ? '#ff9b73' : 'rgba(255,255,255,0.92)';
+    ctx.fillText(ready ? 'flick up!' : 'Jump', cx0 + ip + 2, cy0 + ch / 2 + 1);
+    ctx.globalAlpha = 1;
+    // charge bar
+    const bx = cx0 + ip + 2 + labW + 8, bw = cx0 + cw - ip - 2 - bx, bh = Math.max(6, Math.round(ch * 0.32));
+    const by = cy0 + (ch - bh) / 2;
+    if (bw < 16) return;
+    ctx.fillStyle = 'rgba(255,255,255,0.15)';
+    rr(ctx, bx, by, bw, bh, bh / 2); ctx.fill();
+    ctx.save();
+    rr(ctx, bx, by, bw, bh, bh / 2); ctx.clip();
+    ctx.fillStyle = rgb(mix(C_WHITE, C_ACCENT, clamp(load / 0.6, 0, 1)));
+    ctx.fillRect(bx, by, bw * load, bh);
+    ctx.restore();
+    // "ready" tick at 60 %
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.fillRect(bx + bw * 0.6 - 0.75, by - 3, 1.5, bh + 6);
+  }
+
+  // ---------- landing callout (under the status word, ~1.6 s after each landing) ----------
+  const CALLOUT_MS = 1600, FADE_MS = 450;
+  const LANDING = {
+    stuck: { word: 'Stuck it!', col: '#ffd84a' },
+    clean: { word: 'Clean landing', col: '#5fe39a' },
+    hard: { word: 'Hard landing', col: '#ff9b73' },
+    bail: { word: 'Bail!', col: '#ff5a5f' },
+  };
+  let calloutKey = null, calloutAt = -1, calloutJump = null;
+  function trackLanding(d, t) {
+    const j = d.lastJump;
+    // lastJump may be a fresh object every frame, so key it on its content + the jump count
+    const key = j ? [d.jumps, j.landing, j.height, j.distance, j.airTime, j.flips].join('|') : null;
+    if (key !== calloutKey) {
+      calloutKey = key;
+      if (j) { calloutAt = t; calloutJump = j; } else { calloutAt = -1; calloutJump = null; }
+    }
+    if (d.airborne) calloutAt = -1;   // a new take-off cancels the old callout
+  }
+  function drawLandingCallout(ctx, w, h, L, sb, t) {
+    if (calloutAt < 0 || !calloutJump) return;
+    const age = t - calloutAt;
+    if (age > CALLOUT_MS || age < 0) return;
+    let alpha = 1;
+    if (age > CALLOUT_MS - FADE_MS) alpha = reduceMotion ? 1 : (CALLOUT_MS - age) / FADE_MS;
+    const j = calloutJump, info = LANDING[j.landing];
+    const big = clamp(w * 0.045, 18, 32), small = clamp(big * 0.5, 12, 16);
+    const stats = [];
+    if (isFinite(j.height)) stats.push(`${Math.round(j.height)} px high`);
+    if (isFinite(j.distance)) stats.push(`${Math.round(Math.abs(j.distance))} px far`);
+    if (isFinite(j.airTime)) stats.push(`${j.airTime.toFixed(1)} s air`);
+    const flip = j.flips ? flipName(j.flips) : '';
+    const x = L.pad, y = sb.y + sb.h + 8;
+    ctx.globalAlpha = alpha;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.font = `800 ${big}px ${FONT}`;
+    const ww = ctx.measureText(info.word).width;
+    ctx.font = `700 ${small}px ${FONT}`;
+    const fw = flip ? ctx.measureText('  ' + flip).width : 0;
+    let statText = stats.join(' · ');
+    const maxW = w - 2 * L.pad - 16;
+    if (ctx.measureText(statText).width > maxW) statText = stats.slice(0, 2).join(' · ');
+    const sw = ctx.measureText(statText).width;
+    const bw = Math.min(maxW + 16, Math.max(ww + fw, sw) + 18);
+    const bh = big * 1.1 + (statText ? small * 1.3 : 0) + 10;
+    ctx.fillStyle = 'rgba(16,24,32,0.78)';
+    rr(ctx, x - 8, y, bw, bh, 12); ctx.fill();
+    ctx.fillStyle = info.col;
+    rr(ctx, x - 8, y + 8, 4, bh - 16, 2); ctx.fill();
+    ctx.font = `800 ${big}px ${FONT}`;
+    ctx.fillStyle = info.col;
+    ctx.fillText(info.word, x + 2, y + 5);
+    if (flip) {
+      ctx.font = `700 ${small}px ${FONT}`;
+      ctx.fillStyle = '#ffffff';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText('  ' + flip, x + 2 + ww, y + 5 + big * 0.86);
+      ctx.textBaseline = 'top';
+    }
+    if (statText) {
+      ctx.font = `600 ${small}px ${FONT}`;
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fillText(statText, x + 2, y + 5 + big * 1.1);
+    }
+    ctx.globalAlpha = 1;
   }
 
   // ---------- centre-of-mass pad + balance meter (bottom-left) ----------
@@ -503,11 +643,14 @@
       const d = readAll(input, state);
       const L = layout(w, h);
       const t = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-      drawStatus(ctx, w, h, d, L);
+      trackLanding(d, t);
+      const sb = drawStatus(ctx, w, h, d, L);
       if (w >= 200 && h >= 150) {
         const p = drawComPanel(ctx, w, h, d, L, t);
         drawGauge(ctx, w, h, d, L, p.x + p.w);
+        drawJumpCharge(ctx, w, h, d, L, p, t);
       }
+      drawLandingCallout(ctx, w, h, L, sb, t);
     } catch (e) {
       // never break the game loop
     } finally {

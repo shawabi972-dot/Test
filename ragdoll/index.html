@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ragdoll walker</title>
-<meta name="claude:search" content="Ragdoll walker game: a physics ragdoll steered with both RadioMaster TX12 sticks (USB HID gamepad). Right stick sets speed continuously from shuffle to sprint; left stick moves his centre of mass to crouch, stand tall, lean into a run or lean back to brake, and he falls if he leans too far. Keyboard fallback, balance meter and speed gauge HUD">
+<meta name="claude:search" content="Ragdoll walker game: a physics ragdoll steered with both RadioMaster TX12 sticks (USB HID gamepad). Right stick sets speed continuously from shuffle to sprint; left stick moves his centre of mass to crouch, stand tall, lean into a run or lean back to brake, and he falls if he leans too far. Flick the left stick down then up to jump (deeper and faster = higher); hold the lean in the air for backflips, front flips and running double flips, and land on your feet or bail. Keyboard fallback (Space jumps), balance meter and speed gauge HUD">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
@@ -77,7 +77,7 @@
   <p>Steer a wobbly ragdoll with both TX12 sticks.</p>
 </header>
 
-<div id="stage-wrap"><canvas id="stage" aria-label="Ragdoll figure walking on a ground with distance markers, with speed, centre-of-mass and balance readouts"></canvas></div>
+<div id="stage-wrap"><canvas id="stage" aria-label="Ragdoll figure walking, jumping and flipping on a ground with distance markers, with speed, centre-of-mass and balance readouts"></canvas></div>
 
 <main>
   <section>
@@ -94,7 +94,8 @@
       <li><b>Left stick left/right</b>: lean — into your direction to charge (he speeds up), away to brake.</li>
       <li>Lean too far and he falls: leaning in at a slow walk faceplants, leaning back at a sprint lands him on his back. Standing still he takes up to two catch steps first.</li>
       <li>Let go of the stick at a run and he stumbles and falls — lean back as you let go to skid to a stop. He always gets back up.</li>
-      <li>No radio? <kbd>←</kbd> <kbd>→</kbd> move (<kbd>Shift</kbd> faster), <kbd>W</kbd> <kbd>S</kbd> height, <kbd>A</kbd> <kbd>D</kbd> lean.</li>
+      <li><b>Jump</b>: pull the left stick down, then flick it up fast — deeper and faster = higher. Hold the lean in the air to flip. Land on your feet!</li>
+      <li>No radio? <kbd>←</kbd> <kbd>→</kbd> move (<kbd>Shift</kbd> faster), <kbd>W</kbd> <kbd>S</kbd> height, <kbd>A</kbd> <kbd>D</kbd> lean, <kbd>Space</kbd> jump.</li>
     </ol>
   </section>
 </main>

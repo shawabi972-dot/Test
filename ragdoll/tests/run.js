@@ -8,7 +8,7 @@ const fs = require('fs');
 const { chromium } = require('playwright');
 
 const URL = 'file://' + path.resolve(__dirname, '..', 'index.html');
-const SHOTS = process.env.SHOT_DIR || '/tmp/claude-0/s/750860698131/scratchpad/e2e2';
+const SHOTS = process.env.SHOT_DIR || '/tmp/claude-0/s/750860698131/scratchpad/e2e3';
 const AX = { move: 0, height: 2, lean: 3 };
 
 const results = [];
@@ -47,12 +47,48 @@ function fakeTx12(opts) {
         const bad = badPath(s, 'state', 0) || badPath(i, 'read', 0);
         window.__samples.push({ t: performance.now(), s: JSON.parse(JSON.stringify(s)), i: JSON.parse(JSON.stringify(i)), bad });
         if (window.__samples.length > 5000) window.__samples.splice(0, 1000);
+        // Jump screenshots: grab the canvas (world + HUD) on the exact frame of take-off / apex / rotation / landing.
+        const c = window.__cap;
+        if (c) {
+          const cv = document.querySelector('canvas');
+          const grab = (n) => {
+            if (c.done[n] || !cv) return;
+            c.done[n] = 1;
+            try {
+              c.imgs.push({ name: c.prefix + n, url: cv.toDataURL('image/png'),
+                info: { airborne: s.airborne, air: s.air ? { t: s.air.t, height: s.air.height, rot: s.air.rot, flips: s.air.flips } : null,
+                  hipY: s.hipY, fallen: s.fallen, phase: s.phase, lastJump: s.lastJump } });
+            } catch (e) { c.err = String(e); }
+          };
+          if (s.airborne) {
+            c.airF = (c.airF || 0) + 1; c.was = true;
+            if (c.airF === 3) grab('takeoff');
+            const h = s.air ? s.air.height : null;
+            if (h != null) c.maxH = Math.max(c.maxH || 0, h);
+            if (h != null && c.airF > 8 && h < c.maxH - 1.5) grab('apex'); // first clear drop after the highest point
+            const r = Math.abs((s.air && s.air.rot) || 0);
+            if (c.flip) { if (r >= 1.5) grab('rot90'); if (r >= 3.0) grab('rot180'); }
+          } else if (c.was) { c.landF = (c.landF || 0) + 1; if (c.landF === 4) grab('landing'); }
+        }
       }
     } catch (e) { window.__sampleErr = String(e && e.stack || e); }
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
   window.__drain = () => { const a = window.__samples; window.__samples = []; return a; };
+  // Timed stick sequence: steps = [[msFromStart, {axis: value, ...}], ...]; resolves with page timestamps of each step.
+  window.__seq = (steps) => new Promise((res) => {
+    const t0 = performance.now(), marks = [];
+    let k = 0;
+    const go = () => {
+      while (k < steps.length && performance.now() - t0 >= steps[k][0]) {
+        for (const a of Object.keys(steps[k][1])) window.__setAxis(+a, steps[k][1][a]);
+        marks.push(performance.now()); k++;
+      }
+      if (k >= steps.length) res(marks); else setTimeout(go, 2);
+    };
+    go();
+  });
 
   if (!opts.gamepad) {
     navigator.getGamepads = function () { return []; };
@@ -160,13 +196,64 @@ async function centre(P, label = 'centre', maxMs = 10000) {
     const a = await drain(P, label);
     for (const x of a) {
       last = x.s;
-      const ok = x.s && !x.s.fallen && x.s.phase === 'up' && Math.abs(x.s.velX) < 20;
+      const ok = x.s && !x.s.fallen && x.s.phase === 'up' && !x.s.airborne && Math.abs(x.s.velX) < 20;
       if (!ok) stillSince = null; else if (stillSince === null) stillSince = x.t;
     }
     if (stillSince !== null && a.length && a[a.length - 1].t - stillSince >= 500) return { settled: true, ms: Date.now() - t0, last };
   }
   console.log(`   (warning: did not settle after ${label} within ${maxMs} ms; last=${JSON.stringify(last)})`);
   return { settled: false, ms: Date.now() - t0, last };
+}
+
+async function latest(Q, label) {
+  const a = await collect(Q, 150, label);
+  return a.length ? a[a.length - 1] : Q.timeline[Q.timeline.length - 1];
+}
+
+async function flick(Q, steps) {
+  return Q.page.evaluate((st) => window.__seq(st), steps);
+}
+
+async function saveCaps(Q) {
+  const c = await Q.page.evaluate(() => { const c = window.__cap; window.__cap = null; return c; });
+  if (!c) return [];
+  for (const im of c.imgs) fs.writeFileSync(path.join(SHOTS, im.name + '.png'), Buffer.from(im.url.split(',')[1], 'base64'));
+  return c.imgs.map((im) => `${im.name}.png[air=${im.info.airborne} h=${f(im.info.air && im.info.air.height, 0)} rot=${f(im.info.air && im.info.air.rot)} ` +
+    `fallen=${im.info.fallen}${im.info.lastJump && !im.info.airborne ? ' landing=' + im.info.lastJump.landing : ''}]`).concat(c.err ? ['capture error: ' + c.err] : []);
+}
+
+// One jump in a slice of samples: take-off = first airborne frame, landing = next grounded frame.
+function analyseJump(samples, standHipY) {
+  const S = samples.filter((x) => x.s);
+  const lastS = S[S.length - 1];
+  const r = { tookOff: false, jumps0: S[0] && S[0].s.jumps, jumps1: lastS && lastS.s.jumps, lastJump: lastS && lastS.s.lastJump,
+    count0: S[0] && S[0].i && S[0].i.jump && S[0].i.jump.count, count1: lastS && lastS.i && lastS.i.jump && lastS.i.jump.count,
+    power: lastS && lastS.i && lastS.i.jump && lastS.i.jump.power, airFrames: S.filter((x) => x.s.airborne).length,
+    landed: false, after: [], dist: NaN, airTime: NaN, tB: NaN, maxRot: 0, maxFlips: 0, gameAirT: NaN };
+  const a = S.findIndex((x) => x.s.airborne);
+  if (a < 0) return Object.assign(r, { maxH: 0, maxRise: Math.max(...S.map((x) => x.s.hipY)) - standHipY, fellAny: S.some((x) => x.s.fallen) });
+  const b = S.findIndex((x, k) => k > a && !x.s.airborne);
+  const air = S.slice(a, b < 0 ? S.length : b);
+  const num = (v) => (typeof v === 'number' ? v : -Infinity);
+  return Object.assign(r, {
+    tookOff: true, landed: b >= 0, tA: S[a].t, tB: b >= 0 ? S[b].t : NaN,
+    airTime: b >= 0 ? (S[b].t - S[a].t) / 1000 : NaN,
+    gameAirT: Math.max(...air.map((x) => num(x.s.air && x.s.air.t))),
+    maxH: Math.max(...air.map((x) => num(x.s.air && x.s.air.maxHeight))),
+    maxRise: Math.max(...air.map((x) => x.s.hipY)) - standHipY,
+    dist: b >= 0 ? S[b].s.hipX - S[a].s.hipX : NaN,
+    maxRot: Math.max(...air.map((x) => Math.abs(num(x.s.air && x.s.air.rot)))),
+    maxFlips: Math.max(...air.map((x) => Math.abs(num(x.s.air && x.s.air.flips)))),
+    fellAny: S.slice(a).some((x) => x.s.fallen),
+    after: b >= 0 ? S.slice(b) : [],
+  });
+}
+function jdesc(j) {
+  if (!j.tookOff) return `NO take-off (airborne frames=${j.airFrames}) jumps ${j.jumps0}->${j.jumps1} count ${j.count0}->${j.count1} power=${f(j.power)} hip rise=${f(j.maxRise, 1)}`;
+  const L = j.lastJump || {};
+  return `air.maxHeight=${f(j.maxH, 1)} hip rise=${f(j.maxRise, 1)} airTime=${f(j.airTime)}s (game air.t ${f(j.gameAirT)}) hipX dist=${f(j.dist, 1)} ` +
+    `maxRot=${f(j.maxRot)} flips=${j.maxFlips} fallen=${j.fellAny} power=${f(j.power)} jumps ${j.jumps0}->${j.jumps1} ` +
+    `lastJump={h ${f(L.height, 1)}, dist ${f(L.distance, 1)}, air ${f(L.airTime)}, flips ${L.flips}, landing ${L.landing}, power ${f(L.power)}}`;
 }
 
 async function shot(P, name) {
@@ -388,11 +475,195 @@ function analyseFalls(timeline) {
       `minLean=${f(m10.minLean, 3)} maxBalance=${f(m10.maxBalance)}; up after release: ${upAt === null ? 'NOT within 6 s, last=' + JSON.stringify(lastS) : upAt + ' ms'}`);
     await centre(P, 'centre-after-10');
 
+    // ================= v3: jumps (labels start with "J") =================
+    const jumpCaps = [];
+    const since = (t) => P.timeline.filter((x) => x.t >= t);
+    const nowT = async (label) => (await latest(P, label)).t;
+    const faceRight = async () => {
+      await setAxes(P, { 0: 0.3 });
+      await collect(P, 1000, 'JfaceRight');
+      await centre(P, 'Jcentre-face');
+      return (await latest(P, 'Jface')).s.face;
+    };
+
+    // ---- J1. gesture: -1 for 0.4 s then up to +1 within ~50 ms -> exactly +1 count; slow 1.5 s rise -> none
+    await centre(P, 'Jcentre0');
+    const j1pre = await latest(P, 'J1pre');
+    await flick(P, [[0, { 2: -1 }], [400, { 2: -0.4 }], [416, { 2: 0.3 }], [432, { 2: 0.8 }], [448, { 2: 1 }]]);
+    const j1post = await latest(P, 'J1post');
+    await collect(P, 1500, 'J1land');
+    await centre(P, 'Jcentre1');
+    const j1slowPre = await latest(P, 'J1slowPre');
+    const slowSteps = [[0, { 2: -1 }]];
+    for (let k = 1; k <= 30; k++) slowSteps.push([400 + k * 50, { 2: -1 + (2 * k) / 30 }]);
+    const tSlow = j1slowPre.t;
+    await flick(P, slowSteps);
+    await collect(P, 600, 'J1slow');
+    const slowS = since(tSlow);
+    const j1slowPost = slowS[slowS.length - 1];
+    const dFast = j1post.i.jump.count - j1pre.i.jump.count;
+    const dSlow = j1slowPost.i.jump.count - j1slowPre.i.jump.count;
+    const slowAir = slowS.some((x) => x.s && x.s.airborne);
+    check('J1. gesture: down 0.4 s + snap up (~50 ms) -> jump.count +1 exactly; slow 1.5 s rise -> no jump',
+      dFast === 1 && dSlow === 0 && !slowAir && j1slowPost.s.jumps === j1slowPre.s.jumps,
+      `flick: count ${j1pre.i.jump.count}->${j1post.i.jump.count} power=${f(j1post.i.jump.power)} (jumps ${j1pre.s.jumps}->${j1post.s.jumps}); ` +
+      `slow rise: count ${j1slowPre.i.jump.count}->${j1slowPost.i.jump.count}, airborne seen=${slowAir}, jumps ${j1slowPre.s.jumps}->${j1slowPost.s.jumps}`);
+    await centre(P, 'Jcentre1b');
+
+    // ---- J2. weak hop vs max standing jump
+    const doJump = async (label, steps, waitMs) => {
+      const t0 = await nowT(label + ':pre');
+      const marks = await flick(P, steps);
+      await collect(P, waitMs, label);
+      return { j: analyseJump(since(t0), standHipY), marks, t0 };
+    };
+    // -0.55 -> +0.3 (rise 0.85): the spec's -0.5 -> +0.3 is a rise of exactly 0.8, the gesture threshold, so it is too
+    // close to the edge to be a reliable "weak hop" -- nudged down a little.
+    const weak = (await doJump('J2weak', [[0, { 2: -0.55 }], [400, { 2: 0.3 }]], 2500)).j;
+    await centre(P, 'Jcentre2a');
+    const maxJ = (await doJump('J2max', [[0, { 2: -1 }], [500, { 2: 1 }]], 2500)).j;
+    await centre(P, 'Jcentre2b');
+    const goodLand = maxJ.lastJump && ['clean', 'stuck', 'hard'].includes(maxJ.lastJump.landing);
+    check('J2. standing max jump: airborne, height clearly > weak hop, lands within 2 s, not fallen, landing clean/stuck/hard',
+      maxJ.tookOff && maxJ.landed && maxJ.airTime <= 2 && maxJ.maxH >= 1.25 * Math.max(weak.maxH, 0) && maxJ.maxH - Math.max(weak.maxH, 0) >= 8 &&
+        !maxJ.fellAny && goodLand,
+      `max: ${jdesc(maxJ)}\n        weak hop: ${jdesc(weak)}\n        height ratio max/weak=${f(maxJ.maxH / weak.maxH)}`);
+
+    // ---- J3. running jump at move 1.0
+    await setAxes(P, { 0: 1 });
+    const sprintJ = stats(await collect(P, 2500, 'J3sprint'));
+    const runJ = (await doJump('J3run', [[0, { 2: -1 }], [450, { 2: 1 }]], 2500)).j;
+    const afterLand = runJ.after.filter((x) => x.t - runJ.tB >= 300 && x.t - runJ.tB <= 1000);
+    const afterVel = mean(afterLand.map((x) => x.s.velX));
+    const fellAfter = runJ.after.filter((x) => x.t - runJ.tB <= 1000).some((x) => x.s.fallen);
+    const standDist = Math.abs(maxJ.dist || 0);
+    check('J3. running jump (move 1.0): distance > 2x standing jump, keeps moving after landing, not fallen',
+      runJ.tookOff && runJ.landed && runJ.dist > 2 * standDist && runJ.dist > 40 && afterVel > 0.5 * sprintJ.velX && !runJ.fellAny,
+      `${jdesc(runJ)}\n        distance ${f(runJ.dist, 1)} vs standing ${f(maxJ.dist, 1)}; sprint velX before=${f(sprintJ.velX, 1)}, ` +
+      `velX 0.3-1.0 s after landing=${f(afterVel, 1)}, fallen within 1 s of landing=${fellAfter}`);
+    await centre(P, 'Jcentre3');
+
+    // ---- J4. backflip attempt: max jump, lean held back (relative to facing) through the air
+    const face4 = await faceRight();
+    const back4 = -(face4 || 1);
+    const t4 = await nowT('J4pre');
+    const m4 = await flick(P, [[0, { 2: -1 }], [500, { 2: 1, 3: back4 }]]);
+    await collect(P, 2000, 'J4air');
+    await setAxes(P, { 0: 0, 2: 0, 3: 0 });
+    const tRel4 = Date.now();
+    let up4 = null;
+    while (Date.now() - tRel4 < 6000 && up4 === null) {
+      await sleep(100);
+      for (const x of await drain(P, 'J4getup')) if (up4 === null && x.s && !x.s.fallen && x.s.phase === 'up' && !x.s.airborne) up4 = Date.now() - tRel4;
+    }
+    const w4 = since(t4);
+    const flip = analyseJump(w4, standHipY);
+    const snap4 = m4[m4.length - 1];
+    const pre4 = Math.max(0, ...w4.filter((x) => x.t <= snap4 && x.t >= snap4 - 500).map((x) => Math.abs(x.s.velX)));
+    const post4 = w4.filter((x) => x.t > snap4);
+    const dur4 = Math.max(0, ...post4.map((x) => Math.abs(x.s.velX)));
+    const pk4 = post4.find((x) => Math.abs(x.s.velX) === dur4);
+    const pk4s = pk4 ? `peak at +${Math.round(pk4.t - snap4)} ms after snap: velX=${f(pk4.s.velX, 0)} airborne=${pk4.s.airborne} phase=${pk4.s.phase} ` +
+      `rot=${f(pk4.s.air && pk4.s.air.rot)} hipX=${f(pk4.s.hipX, 0)}` : '';
+    const trace4 = post4.filter((x, k) => k % 6 === 0).slice(0, 30)
+      .map((x) => `${Math.round(x.t - snap4)}:${f(x.s.velX, 0)}${x.s.airborne ? 'a' : ''}@${f(x.s.hipX, 0)}`).join(' ');
+    const flips4 = Math.max(flip.maxFlips || 0, Math.abs((flip.lastJump && flip.lastJump.flips) || 0));
+    const fell4 = w4.filter((x) => x.s.fallen).map((x) => x.s.fallDir);
+    check('J4. backflip attempt (lean back in the air): rotation > 2 rad or >= 1 flip; no fling (max|velX| <= 1.3x before, floor 100); up within 6 s',
+      flip.tookOff && (flip.maxRot > 2 || flips4 >= 1) && dur4 <= 1.3 * Math.max(pre4, 100) && up4 !== null,
+      `face=${face4} lean axis3=${back4}; ${jdesc(flip)}\n        flips=${flips4} fell=${fell4.length > 0}${fell4.length ? ' dir=' + fell4[0] : ''}; ` +
+      `pre max|velX|=${f(pre4, 0)} max|velX| after snap=${f(dur4, 0)} (limit ${f(1.3 * Math.max(pre4, 100), 0)}; ${pk4s})\n        velX trace (ms after snap:velX, a=airborne, @hipX): ${trace4}\n        up ${up4 === null ? 'NOT within 6 s' : up4 + ' ms after release'}`);
+    await centre(P, 'Jcentre4');
+
+    // ---- J5a. no jump while fallen
+    await faceRight();
+    await setAxes(P, { 0: 1 });
+    await collect(P, 2000, 'J5sprint');
+    await setAxes(P, { 0: 1, 3: -1 });
+    let fallenAt = null;
+    for (let k = 0; k < 40 && fallenAt === null; k++) {
+      await sleep(100);
+      for (const x of await drain(P, 'J5topple')) if (fallenAt === null && x.s && x.s.fallen) fallenAt = x;
+    }
+    await setAxes(P, { 0: 0, 3: 0 });
+    let j5a = 'could not make him fall';
+    let j5aOk = false;
+    if (fallenAt) {
+      const t5 = fallenAt.t;
+      const m5 = await flick(P, [[0, { 2: -1 }], [300, { 2: 1 }]]);
+      await centre(P, 'J5getup');
+      await collect(P, 1500, 'J5after');
+      const w5 = since(t5);
+      const atSnap = w5.filter((x) => x.t >= m5[1]).slice(0, 2);
+      const downAtSnap = atSnap.length > 0 && atSnap.every((x) => x.s.fallen || x.s.phase !== 'up');
+      const dJumps = w5[w5.length - 1].s.jumps - fallenAt.s.jumps;
+      const dCount = w5[w5.length - 1].i.jump.count - fallenAt.i.jump.count;
+      const anyAir = w5.some((x) => x.s.airborne);
+      j5aOk = downAtSnap && dCount >= 1 && dJumps === 0 && !anyAir;
+      j5a = `gesture while ${atSnap.length ? atSnap[0].s.phase + '/fallen=' + atSnap[0].s.fallen : '?'}: input count +${dCount}, state.jumps +${dJumps}, airborne seen=${anyAir} (window: fall -> up + 1.5 s)`;
+    }
+    // ---- J5b. no double jump: second gesture mid-air
+    await centre(P, 'Jcentre5');
+    const t5b = await nowT('J5bpre');
+    const mid = await P.page.evaluate(() => new Promise((res) => {
+      window.__setAxis(2, -1);
+      setTimeout(() => {
+        window.__setAxis(2, 1);
+        const t0 = performance.now();
+        let phase = 0, t1 = 0, sawAir = false;
+        const loop = () => {
+          const s = window.__game.state(), now = performance.now();
+          if (s.airborne) sawAir = true;
+          if (phase === 0 && s.airborne && now - t0 >= 300) { window.__setAxis(2, -1); phase = 1; t1 = now; }
+          else if (phase === 1 && now - t1 >= 60) {
+            window.__setAxis(2, 1);
+            res({ ok: true, secondAt: Math.round(now - t0), airborneAtSecond: s.airborne, airT: s.air && s.air.t }); return;
+          } else if (sawAir && !s.airborne) { res({ ok: false, reason: 'landed before the second gesture', at: Math.round(now - t0) }); return; }
+          if (now - t0 > 3000) { res({ ok: false, reason: 'timeout, never airborne' }); return; }
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+      }, 450);
+    }));
+    await collect(P, 2500, 'J5bland');
+    const w5b = since(t5b);
+    const dJ5b = w5b[w5b.length - 1].s.jumps - w5b[0].s.jumps;
+    const dC5b = w5b[w5b.length - 1].i.jump.count - w5b[0].i.jump.count;
+    check('J5. no jump while fallen, no double jump from a second gesture mid-air (take-offs +1 only)',
+      j5aOk && mid.ok && mid.airborneAtSecond && dC5b === 2 && dJ5b === 1,
+      `fallen: ${j5a}\n        mid-air: ${JSON.stringify(mid)}; input count +${dC5b}, state.jumps +${dJ5b}`);
+    await centre(P, 'Jcentre5b');
+
+    // ---- jump screenshots (separate showcase jumps, so canvas grabs can't disturb the measured ones)
+    await P.page.evaluate(() => { window.__cap = { prefix: 'jump-standing-', done: {}, imgs: [] }; });
+    await flick(P, [[0, { 2: -1 }], [500, { 2: 1 }]]);
+    await collect(P, 2200, 'JcapStand');
+    jumpCaps.push(...await saveCaps(P));
+    await centre(P, 'JcentreCap1');
+    await setAxes(P, { 0: 1 });
+    await collect(P, 2500, 'JcapSprint');
+    await P.page.evaluate(() => { window.__cap = { prefix: 'jump-run-', done: {}, imgs: [] }; });
+    await flick(P, [[0, { 2: -1 }], [450, { 2: 1 }]]);
+    await collect(P, 2200, 'JcapRun');
+    jumpCaps.push(...await saveCaps(P));
+    await centre(P, 'JcentreCap2');
+    const faceC = await faceRight();
+    await P.page.evaluate(() => { window.__cap = { prefix: 'flip-', done: {}, imgs: [], flip: true }; });
+    await flick(P, [[0, { 2: -1 }], [500, { 2: 1, 3: -(faceC || 1) }]]);
+    await collect(P, 2000, 'JcapFlip');
+    await setAxes(P, { 0: 0, 2: 0, 3: 0 });
+    await collect(P, 500, 'JcapFlip2');
+    jumpCaps.push(...await saveCaps(P));
+    await centre(P, 'JcentreCap3');
+    console.log('   jump screenshots: ' + jumpCaps.join(' '));
+
     // ---- 11. no fling in any fall of the gamepad run
     const FLOOR = 100; // px/s: reference speed floor for falls from (near) standstill
     const falls = analyseFalls(P.timeline);
-    const flingBad = falls.filter((F) => F.durVel > 1.3 * Math.max(F.preVel, FLOOR) || F.durHip > 1.3 * Math.max(F.preHip, F.preVel, FLOOR));
-    check(`11. no fling: in every fall max|velX| (and hip speed from hipX) <= 1.3x speed just before (floor ${FLOOR} px/s)`,
+    // Hip speed from hipX is only judged for non-jump falls: in a flip/bail the hip swings round the body's centre.
+    const flingBad = falls.filter((F) => F.durVel > 1.3 * Math.max(F.preVel, FLOOR) ||
+      (!/^J/.test(F.label) && F.durHip > 1.3 * Math.max(F.preHip, F.preVel, FLOOR)));
+    check(`11. no fling: in every fall max|velX| (and, outside jumps, hip speed from hipX) <= 1.3x speed just before (floor ${FLOOR} px/s)`,
       flingBad.length === 0,
       `${falls.length} fall(s): ` + (falls.map((F) => `[${F.label} dir=${F.dir} ${F.durMs | 0}ms pre|velX|=${f(F.preVel, 0)} max|velX|=${f(F.durVel, 0)} ` +
         `preHip=${f(F.preHip, 0)} maxHip=${f(F.durHip, 0)}]`).join(' ') || 'none'));
@@ -436,6 +707,19 @@ function analyseFalls(timeline) {
     check('12d. keyboard: holding D while walking right leans right (lean > 0)', kLean.n > 0 && kLean.lean > 0,
       `upright frames: ${desc(kLean)}; fell within 2 s of holding D: ${kLeanFell}`);
 
+    // ---- J6. keyboard Space jumps
+    await centre(K, 'JkCentre');
+    const kj0 = await latest(K, 'JkPre');
+    await kb.press('Space');
+    await collect(K, 2200, 'JkSpace');
+    const kjW = K.timeline.filter((x) => x.t >= kj0.t);
+    const kj = analyseJump(kjW, standHipY);
+    const kjAfter = kjW[kjW.length - 1];
+    check('J6. keyboard: Space makes him jump',
+      kj.tookOff && kjAfter.s.jumps - kj0.s.jumps === 1 && kjAfter.i.jump.count - kj0.i.jump.count === 1,
+      `${jdesc(kj)}; state.jumps ${kj0.s.jumps}->${kjAfter.s.jumps}, input count ${kj0.i.jump.count}->${kjAfter.i.jump.count}, ` +
+      `page scrolled=${await K.page.evaluate(() => window.scrollY)}`);
+
     // ================= 360 px wide page =================
     const M = await openPage(browser, true, { width: 360, height: 740 });
     allPages.push(M);
@@ -464,6 +748,10 @@ function analyseFalls(timeline) {
       `frames sampled: ${allPages.map((Q) => Q.timeline.length).join('/')}; bad: ${JSON.stringify(bad.slice(0, 5))}${bad.length > 5 ? ' (+' + (bad.length - 5) + ')' : ''}`);
     const errs = [].concat(...allPages.map((Q) => Q.errors));
     check('1b. no page/console errors during the whole run (gamepad, keyboard and 360 px pages)', errs.length === 0, JSON.stringify(errs));
+    const jBad = bad.filter((b) => /^J/.test(b));
+    const jFrames = [].concat(...allPages.map((Q) => Q.timeline.filter((x) => /^J/.test(x.label)))).length;
+    check('J7. jump phases: no NaN/Infinity and no page/console errors', jBad.length === 0 && errs.length === 0 && jFrames > 0,
+      `jump-phase frames sampled: ${jFrames}; NaN: ${JSON.stringify(jBad.slice(0, 5))}; errors: ${errs.length}`);
   } catch (e) {
     check('test harness', false, e && e.stack ? e.stack : String(e));
   } finally {

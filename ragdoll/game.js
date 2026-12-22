@@ -77,7 +77,36 @@
   // the automatic part of his torso lean (gait, squat, acceleration) and how much lean one unit
   // of stick gives: used to report the body's own COM offset in stick units
   let autoLean = 0, leanGain = 0.3, comBodyLP = 0;
-  const NO_INPUT = { connected: false, source: 'none', id: '', mx: 0, cx: 0, cy: 0, mode: 'idle', raw: null };
+  // crouch as felt by his top speed: lags the stick going down, so a quick jump load at a sprint
+  // doesn't cost the run-up (holding a crouch still slows him)
+  let crouchSpd = 0, crouchHeld = 0;
+
+  // ---------- jump (v3) ----------
+  // jst: 0 none, 1 load (quick dip when he isn't crouched yet), 2 push (legs extend), 3 air, 4 land (absorb)
+  const JUMP_COOL = 0.25;       // seconds after landing before the next take-off
+  const H_MIN = 18, H_MAX = 95; // planned hip rise above normal stance: weakest hop .. full power
+  const LAND_OK = 0.45;         // landing within this of upright (rad) keeps him on his feet
+  const HARD_V = 500;           // impact (px/s down) above this is a hard landing
+  const LAND_H = 80;            // hip height when the legs first reach the ground
+  let jst = 0, jT = 0, jPow = 0, jLastCount = null, jCool = 0, jumps = 0, jQueue = 0, jQueuePow = 0.75;
+  let jLoadDur = 0.1, jLoadH0 = 0, jLoadH1 = 0, jPushDur = 0.1, jH0 = 0, jHrel = 90, jV0 = 0, jVx = 0, jPitch = 0.6;
+  let jLean0 = 0, jArm0 = 0, jSwing = -1, jGoalH = 0, jPushLean0 = 0.5;
+  const jToe = [0, 0];
+  // air: time, max hip rise, rotation (back-positive: + = backward for his facing), spin rate,
+  // open-body spin "momentum", tuck 0..1, legs reaching for the ground 0..1
+  let airT = 0, airMaxH = 0, airR = 0, airW = 0, spinL = 0, tuck = 0, reach = 0, airTL = 0;
+  let jComOff = 20, spotLatch = false, airGrab = 0;
+  let airTh0 = 0, airTorso = 0, airTorsoPrev = 0, airLeanP = 0, airRot = 0, airSp = 0, spotting = false, takeX = 0;
+  // landing: hip height/velocity of the absorb spring, pose crouch from it, planted feet hold
+  let lh = 0, lv = 0, landC = 0, landHold = 0, landHoldDur = 0.3, hardT = 0, lastJump = null, landShowT = 0;
+  const holdX = [0, 0];
+  // target blending across stage switches (stored relative to the pelvis)
+  const bx = new Float64Array(N), by = new Float64Array(N);
+  let blendT = 0, blendDur = 0;
+  // juice
+  const parts = [];             // dust puffs, world coords
+  let shakeT = 0;
+  const NO_INPUT = { connected: false, source: 'none', id: '', mx: 0, cx: 0, cy: 0, mode: 'idle', raw: null, jc: null, jp: 0, jl: 0 };
   let input = NO_INPUT;
   let inputMissing = false;
   const contact = new Uint8Array(N);
@@ -95,7 +124,7 @@
   function targetSpeed(mx) {
     if (!mx) return 0;
     const dir = mx < 0 ? -1 : 1;
-    const c = crouchOf(comYs), t = tallOf(comYs);
+    const c = Math.min(crouchOf(comYs), crouchSpd), t = tallOf(comYs);
     const hf = c > 0 ? 1 - 0.45 * c : 1 + 0.08 * t;
     const rel = comXs * dir;
     const lf = rel >= 0 ? 1 + 0.45 * rel : 1 + 0.5 * rel;
@@ -160,7 +189,8 @@
     const up = phase === 'up';
     const cx = up ? comXs : 0;
     const fs = faceS, fsg = sgn(fs) * Math.max(Math.abs(fs), 0.3);
-    const crouch = crouchEff(), tall = tallOf(comYs);
+    // a landing dip poses like a crouch (lean, arms forward) without touching his speed
+    const crouch = Math.max(crouchEff(), landC), tall = tallOf(comYs);
     const rel = cx * face * mv;                 // lean relative to travel while moving
     const back = Math.max(0, -rel);
     const backAny = Math.max(0, -cx * face);    // also when standing
@@ -190,6 +220,7 @@
     let h = hipTarget() - mv * r * 5 * (1 - crouch) - bob * (1 - 0.4 * crouch)
       - idle * (1 + Math.sin(t * 1.7)) * 0.6 * (1 - 0.7 * crouch) - 9 * turning - 8 * skidAmt;
     if (phase === 'rising') h = riseH;
+    if (jst === 4) h -= hipTarget() - lh;                  // landing: the absorb spring's dip
     tx[PELV] = hx; ty[PELV] = -h;
 
     // legs; low hips can't kick the heel up behind without dragging the knee, so less kick
@@ -208,6 +239,11 @@
       if (phase === 'rising') {
         // kneel: feet tucked behind the hips, then step under them to stand
         axw = lerp(axw, base - face * 22, kneelAmt);
+      }
+      if (landHold > 0) {
+        // just landed: the feet stay where they touched down, then hand over to the gait
+        const hw = smooth(landHold);
+        axw = lerp(axw, holdX[side > 0 ? 0 : 1], hw); ayw = lerp(ayw, -4, hw);
       }
       // never reach further than a nearly straight leg: low hips take shorter steps
       const vert = h + ayw;                                // hip height above the foot
@@ -339,7 +375,10 @@
   function torsoAngle() { return Math.atan2(px[NECK] - px[PELV], -(py[NECK] - py[PELV])); }
 
   // dir: 'forward' = head goes the way he faces (faceplant), 'back' = onto his back
-  function fall(dir) {
+  // vbx: horizontal speed to keep (a bail from the air passes the centre of mass's, since a
+  // spinning pelvis is no measure of how fast the body travels)
+  function fall(dir, vbx) {
+    jst = 0; landC = 0; landHold = 0; hardT = 0; jQueue = 0;
     phase = 'fallen'; phaseT = 0; flipT = 0; overT = 0; catchT = 0; catchCount = 0;
     stopState = 0; stopT = 0; skidAmt = 0; stumbleAmt = 0;
     fallDir = dir; lieT = 0;
@@ -348,7 +387,7 @@
     strength = 0; base = px[PELV];
     // Whole body keeps the pelvis' current momentum (no fling); limbs that were swinging
     // faster than the body are brought back to it.
-    const vb = (px[PELV] - ox[PELV]) / DT;
+    const vb = Number.isFinite(vbx) ? vbx : (px[PELV] - ox[PELV]) / DT;
     fallSpeed = Math.max(Math.abs(vb), 60);
     for (let i = 0; i < N; i++) ox[i] = px[i] - vb * DT;
     // upper body tips over the way he is falling, the feet go the other way
@@ -387,6 +426,446 @@
     return rel >= 0 ? [rel / limF, 1] : [-rel / limB, -1];
   }
 
+  // ---------- jump ----------
+  const wrapPi = a => { a = (a + PI) % TAU; if (a < 0) a += TAU; return a - PI; };
+
+  function comVel() {
+    let m = 0, vx = 0, vy = 0, cx = 0, cy = 0;
+    for (let i = 0; i < N; i++) {
+      const mi = 1 / invM[i]; m += mi;
+      cx += px[i] * mi; cy += py[i] * mi;
+      vx += (px[i] - ox[i]) * mi; vy += (py[i] - oy[i]) * mi;
+    }
+    return [cx / m, cy / m, vx / m / DT, vy / m / DT];
+  }
+
+  // Steer the whole body's spin (about its own centre of mass) toward w (rad/s, + = like lean):
+  // a rigid velocity field, so the centre of mass and its momentum are untouched.
+  function spinTo(w, k) {
+    let m = 0, cx = 0, cy = 0, vx = 0, vy = 0;
+    for (let i = 0; i < N; i++) {
+      const mi = 1 / invM[i]; m += mi;
+      cx += px[i] * mi; cy += py[i] * mi; vx += (px[i] - ox[i]) * mi; vy += (py[i] - oy[i]) * mi;
+    }
+    cx /= m; cy /= m; vx /= m; vy /= m;
+    let L = 0, I = 0;
+    for (let i = 0; i < N; i++) {
+      const mi = 1 / invM[i], rx = px[i] - cx, ry = py[i] - cy;
+      L += mi * (rx * (py[i] - oy[i] - vy) - ry * (px[i] - ox[i] - vx));
+      I += mi * (rx * rx + ry * ry);
+    }
+    if (I < 1e-6) return;
+    const dw = k * (L / I - w * DT);
+    for (let i = 0; i < N; i++) {
+      const rx = px[i] - cx, ry = py[i] - cy;
+      ox[i] -= dw * ry; oy[i] += dw * rx;
+    }
+  }
+
+  function startBlend(d) {
+    for (let i = 0; i < N; i++) { bx[i] = tx[i] - px[PELV]; by[i] = ty[i] - py[PELV]; }
+    blendT = blendDur = d;
+  }
+  function applyBlend(dt) {
+    if (blendT <= 0) return;
+    blendT = Math.max(0, blendT - dt);
+    const w = smooth(1 - blendT / blendDur);
+    for (let i = 0; i < N; i++) if (i !== PELV) {
+      tx[i] = lerp(bx[i] + px[PELV], tx[i], w); ty[i] = lerp(by[i] + py[PELV], ty[i], w);
+    }
+  }
+
+  function dust(x, n, spread, up, size, dir) {
+    for (let k = 0; k < n; k++) {
+      const s = (k % 2 ? 1 : -1) * (dir ? (k % 3 === 0 ? -0.4 : 1) * sgn(dir) : 1);
+      const r = Math.random();
+      parts.push({
+        x: x + (Math.random() - 0.5) * 14, y: -2 - Math.random() * 3,
+        vx: s * spread * (0.35 + 0.65 * r), vy: -up * (0.3 + 0.7 * Math.random()),
+        r: size * (0.5 + 0.5 * Math.random()), life: 0, max: 0.35 + 0.35 * Math.random(),
+      });
+    }
+    if (parts.length > 90) parts.splice(0, parts.length - 90);
+  }
+  function stepParts(dt) {
+    for (let k = parts.length - 1; k >= 0; k--) {
+      const q = parts[k];
+      q.life += dt;
+      if (q.life >= q.max) { parts.splice(k, 1); continue; }
+      const drag = Math.exp(-dt * 5);
+      q.vx *= drag; q.vy = q.vy * drag + 25 * dt;        // drifts up and settles
+      q.x += q.vx * dt; q.y = Math.min(-1, q.y + q.vy * dt);
+    }
+  }
+
+  // how high the arms swing up at take-off: a hop barely lifts them, a full jump throws them overhead
+  function jArmTop() { return lerp(1.5, 2.75, smooth((jPow - 0.25) / 0.6)); }
+
+  function startJump(p) {
+    jPow = clamp(Number.isFinite(p) ? p : 0.75, 0.25, 1);
+    const q = (jPow - 0.25) / 0.75;
+    const h = -py[PELV];
+    catchT = 0; catchCount = 0; stopState = 0; stopT = 0; hardT = 0; landC = 0; landHold = 0;
+    jT = 0;
+    jPushLean0 = jLean0 = torsoAngle() * face;
+    jArm0 = Math.atan2((px[EA] - px[NECK]) * face, py[EA] - py[NECK]);
+    // running: take off from the planted foot, the other knee drives up
+    jSwing = -1;
+    if (gaitAmt > 0.5 && Math.abs(vCmd) > 120) {
+      if (Math.abs(py[AA] - py[AB]) > 3) jSwing = py[AA] < py[AB] ? 0 : 1;
+      else jSwing = (px[AA] - px[AB]) * face < 0 ? 0 : 1;   // the one behind swings through
+    }
+    jToe[0] = px[TA]; jToe[1] = px[TB];
+    if (jSwing >= 0) {
+      // running: plant the take-off foot where the hips pass over it halfway through the push
+      const li = 1 - jSwing;
+      jToe[li] = px[PELV] + vCmd * (0.06 + 0.5 * lerp(0.08, 0.12, (jPow - 0.25) / 0.75)) + face * 10;
+    }
+    const sp = clamp(Math.abs(vCmd) / VMAX, 0, 1.12);
+    jGoalH = lerp(H_MIN, H_MAX, q) * (1 + 0.12 * sp * q);    // a run-up adds a little height
+    jHrel = 86 + 9 * jPow;
+    jPitch = 0.4 + 0.55 * jPow;
+    jPushDur = lerp(0.08, 0.12, q);
+    // counter-movement: a quick dip with the arms swinging back, then the push. Already crouched
+    // (the stick pull), it is just a flick of the arms and a few px lower.
+    jst = 1; jLoadH0 = h;
+    if (h > STAND_H - 14) { jLoadDur = lerp(0.07, 0.12, q); jLoadH1 = Math.max(50, h - 10 - 22 * q); }
+    else { jLoadDur = 0.06; jLoadH1 = Math.max(44, h - 3 - 4 * q); }
+    startBlend(0.05);
+  }
+
+  function release() {
+    const [, , vx, vy] = comVel();
+    const leanIn = Math.abs(vCmd) > 30 ? clamp(comXs * sgn(vCmd), 0, 1) : 0;
+    jVx = vCmd * (1 + 0.1 * leanIn);
+    const hr = -py[PELV];
+    const [, cyc] = comVel();
+    jComOff = -cyc - hr;                           // centre of mass above the hips, legs extended
+    const rise = Math.max(3, STAND_H + jGoalH - hr);
+    jV0 = Math.sqrt(2 * G * rise) * 1.04;
+    const dvx = jVx - vx, dvy = -jV0 - vy;
+    for (let i = 0; i < N; i++) { ox[i] -= dvx * DT; oy[i] -= dvy * DT; }
+    jst = 3; jT = 0; airT = 0; airMaxH = Math.max(0, hr - STAND_H);
+    airR = 0; airW = 0; spinL = 0; tuck = 0; reach = 0; spotting = false; spotLatch = false;
+    airSp = clamp(Math.abs(jVx) / VMAX, 0, 1.12);
+    airLeanP = 0.02;
+    airTorsoPrev = torsoAngle(); airTorso = airTorsoPrev;
+    // body angle measured from upright (rot 0 = standing straight), back-positive
+    airTh0 = 0;
+    airR = airRot = -face * (airTorsoPrev - face * airLeanP);
+    takeX = (px[TA] + px[TB]) / 2;
+    jumps++;
+    vAct = jVx;
+    const tox = jSwing >= 0 ? px[jSwing === 0 ? TB : TA] : takeX;
+    dust(tox, Math.round(4 + 8 * jPow), 60 + 80 * jPow, 25 + 30 * jPow, 5 + 4 * jPow, -face * sgn(jVx || 0.0001) * (Math.abs(jVx) > 60 ? 1 : 0));
+    startBlend(0.05);
+  }
+
+  // Grounded take-off pose (load dip and push), laid over computeTargets()'s pose.
+  function takeoffTargets() {
+    const f = face, hx = px[PELV], hy = py[PELV];
+    let h, lean, sArm, eArm, pitch = 0, u;
+    if (jst === 1) {
+      u = clamp(jT / jLoadDur, 0, 1);
+      const e = smooth(u);
+      h = lerp(jLoadH0, jLoadH1, e);
+      lean = lerp(jLean0, 0.5 + 0.15 * jPow, e);
+      sArm = lerp(jArm0, -0.9, smooth(u * 1.3)); eArm = 0.35;
+    } else {
+      u = clamp(jT / jPushDur, 0, 1);
+      h = lerp(jH0, jHrel, (3 * u * u - u * u * u) / 2);   // accelerating: fastest at the end
+      lean = lerp(jPushLean0, 0.1, smooth(u * 1.1));
+      sArm = lerp(Math.min(jArm0, -0.9), jArmTop(), smooth(u * 1.25)); eArm = lerp(0.35, 0.2, u);
+      pitch = jPitch * smooth((u - 0.4) / 0.6);           // toes push last
+    }
+    ty[PELV] = -h; tx[PELV] = hx;
+    tx[NECK] = hx + f * Math.sin(lean) * LEN.torso; ty[NECK] = hy - Math.cos(lean) * LEN.torso;
+    const hl = lean * 0.75 - (jst === 2 ? 0.15 * u : 0);
+    tx[HEAD] = tx[NECK] + f * Math.sin(hl) * LEN.neck; ty[HEAD] = ty[NECK] - Math.cos(hl) * LEN.neck;
+    const legs = [[KA, AA, TA, 0], [KB, AB, TB, 1]];
+    for (const [k, a, to, li] of legs) {
+      if (li === jSwing && jst === 2) {
+        // free leg: knee drives forward and up
+        const th = lerp(0.3, 1.45, smooth(u * 1.3)), kb = lerp(1.2, 1.9, u);
+        const kx = hx + f * Math.sin(th) * LEN.thigh, ky = hy + Math.cos(th) * LEN.thigh;
+        const sa = th - kb;
+        const ax_ = kx + f * Math.sin(sa) * LEN.shin, ay_ = ky + Math.cos(sa) * LEN.shin;
+        tx[k] = kx; ty[k] = ky; tx[a] = ax_; ty[a] = ay_;
+        tx[to] = ax_ + f * Math.cos(0.5) * LEN.foot; ty[to] = ay_ + Math.sin(0.5) * LEN.foot;
+        continue;
+      }
+      // planted: the toe stays, the ankle rises about it
+      const toeX = jToe[li];
+      const ax_ = toeX - f * Math.cos(pitch) * LEN.foot, ay_ = -4 - Math.sin(pitch) * (LEN.foot - 2);
+      tx[a] = ax_; ty[a] = ay_; tx[to] = toeX; ty[to] = 0;
+      const [kx, ky] = legIK(hx, hy, ax_, ay_, faceS);
+      tx[k] = kx; ty[k] = ky;
+    }
+    const nx = tx[NECK], ny = ty[NECK];
+    for (const [e, hd, side] of [[EA, HA, 1], [EB, HB, -1]]) {
+      const s_ = sArm + side * 0.12, fa = s_ + eArm;
+      const ex = nx + f * Math.sin(s_) * LEN.upper, ey = ny + Math.cos(s_) * LEN.upper;
+      tx[e] = ex; ty[e] = ey;
+      tx[hd] = ex + f * Math.sin(fa) * LEN.fore; ty[hd] = ey + Math.cos(fa) * LEN.fore;
+    }
+  }
+
+  // Flight pose in his own frame (angles measured forward from straight down), turned by the
+  // body rotation and hung on the actual pelvis.
+  function airTargets() {
+    const f = face, hx = px[PELV], hy = py[PELV];
+    const th = airTh0 - f * airR;                  // world-signed body angle
+    const c = Math.cos(th), s = Math.sin(th);
+    const put = (i, x0, y0, a, len) => {
+      const lx = f * Math.sin(a) * len, ly = Math.cos(a) * len;
+      tx[i] = x0 + lx * c - ly * s; ty[i] = y0 + lx * s + ly * c;
+    };
+    const T = tuck, R = reach, E = 1 - smooth(airT / 0.14);   // E: just left the ground
+    const G2 = smooth((T - 0.6) / 0.3);            // only a flip tuck grabs the shins
+    airGrab = G2;
+    // coming out of a flip still pitched: the hips stay folded (or open) by that much, so the feet
+    // swing down under him and the torso comes up last
+    const pitchF = wrapPi(-airR);
+    const legComp = clamp(pitchF, -0.45, 1.5) * R;
+    const mv = clamp(Math.abs(jVx) / 200, 0, 1);
+    const lean = 0.04 + lerp(0.42, 0.25, mv * (1 - G2)) * T + 0.25 * G2 * T + 0.16 * R * (1 - T) - 0.05 * E;
+    airLeanP = lean;
+    put(NECK, hx, hy, PI - lean, LEN.torso);
+    put(HEAD, tx[NECK], ty[NECK], PI - lean * 0.8 + 0.1 * R - 0.12 * T, LEN.neck);
+    // legs: A leads, B trails; tuck pulls both knees to the chest; reach sets the landing
+    const legs = [[KA, AA, TA, 1], [KB, AB, TB, -1]];
+    for (const [k, a, to, side] of legs) {
+      const lead = side > 0;
+      let thA = lerp(lead ? 0.12 : -0.22, lead ? 0.25 : 0.05, 1 - E);           // trailing after the push
+      let kbA = lerp(0.18, lead ? 0.5 : 0.75, 1 - E);
+      // reach for the ground: moving, lead leg out in front and trail leg tucked under; standing, both under him
+      const rTh = lead ? lerp(0.3, 0.62, mv) : lerp(0.24, 0.05, mv);
+      const rKb = lead ? lerp(0.36, 0.28, mv) : lerp(0.34, 1.45, mv);
+      thA = lerp(thA, rTh, R); kbA = lerp(kbA, rKb, R);
+      // tuck: knees up, heels pulled in under the seat (a hard flip tuck brings the knees to the chest)
+      // ...and at speed the natural tuck is a stride: lead knee up in front, trail leg folded behind
+      const stride = mv * (1 - G2);
+      const nTh = lerp(1.75, lead ? 1.3 : -0.35, stride), nKb = lerp(2.4, lead ? 1.25 : 1.75, stride);
+      thA = lerp(thA, lerp(nTh, 2.35, G2) + (lead ? 0.1 : -0.06), T); kbA = lerp(kbA, lerp(nKb, 2.35, G2), T);
+      thA += legComp;
+      put(k, hx, hy, thA, LEN.thigh);
+      const sa = thA - kbA;
+      put(a, tx[k], ty[k], sa, LEN.shin);
+      // feet: pointed after the push, flat (toes slightly up) to land
+      const fa = lerp(sa + 1.05, PI / 2 + 0.12, Math.max(R, 0.6 * T));
+      put(to, tx[a], ty[a], fa, LEN.foot);
+    }
+    // arms: thrown up by the push, then out for balance; in a tuck they grab the shins; reach forward to land
+    const settleA = smooth(airT / 0.28);
+    const nx = tx[NECK], ny = ty[NECK];
+    for (const [e, hd, side, leg] of [[EA, HA, 1, AA], [EB, HB, -1, AB]]) {
+      // out for balance: near arm forward and a little low, far arm higher and back
+      let sh = lerp(jArmTop(), side > 0 ? 1.45 : 2.05, settleA) + 0.16 * Math.sin(airT * 7 + side * 1.3) * (1 - G2) * (1 - R) * settleA;
+      let el = lerp(0.2, side > 0 ? 0.75 : 0.45, settleA);
+      sh = lerp(sh, 1.2 + side * 0.08, R); el = lerp(el, 0.4, R);
+      put(e, nx, ny, sh, LEN.upper);
+      put(hd, tx[e], ty[e], sh + el, LEN.fore);
+      if (G2 > 0) {
+        // hands to the shins (halfway down from the knee)
+        const k = leg === AA ? KA : KB;
+        const gx = (tx[k] * 0.55 + tx[leg] * 0.45) + f * c * 4, gy = (ty[k] * 0.55 + ty[leg] * 0.45);
+        const w = G2;
+        tx[hd] = lerp(tx[hd], gx, w); ty[hd] = lerp(ty[hd], gy, w);
+        const mx = (nx + tx[hd]) / 2, my = (ny + ty[hd]) / 2;
+        // elbow out to the side of the line shoulder-hand (forward of the body)
+        const dx = tx[hd] - nx, dy = ty[hd] - ny, dl = Math.hypot(dx, dy) || 1;
+        const bend = Math.sqrt(Math.max(0, (LEN.upper + LEN.fore) ** 2 / 4 - dl * dl / 4));
+        const ex = mx + (dy / dl) * bend * f * 0.9, ey = my - (dx / dl) * bend * f * 0.9;
+        tx[e] = lerp(tx[e], ex, w); ty[e] = lerp(ty[e], ey, w);
+      }
+    }
+  }
+
+  // Air control: small lean tilts him; a strong lean held spins him into a tucked flip. Then he
+  // opens up to spot the landing once he would otherwise over-rotate.
+  function airControl(dt, vU) {
+    const q = clamp(jGoalH / H_MAX, 0, 1.15);
+    const tApex = Math.max(0.08, jV0 / G);
+    const desc = vU < 0;
+    const reachG = desc ? smooth(1 - airTL / 0.3) : 0;
+    const natT = 0.55 * q * smooth(airT / tApex) * (1 - reachG);
+    const lb = -input.cx * face;                 // the stick itself: air control reacts at once
+    const mag = Math.abs(lb), d = sgn(lb);
+    const LMAX = 8 + 5 * airSp;               // open-body spin rate cap (rad/s)
+    const WMAX = LMAX * 2.2;
+    let tuckG = natT, reachUse = reachG;
+    spotting = false;
+    if (mag >= 0.6 && airT > 0.02) {
+      const k = clamp((mag - 0.5) / 0.5, 0, 1);
+      const sR = d * airRot, sW = d * airW;   // measured rotation: what the landing will be judged on
+      const kA = Math.floor(sR / TAU);
+      const kT = kA >= 1 && sR - kA * TAU < 0.35 ? kA : kA + 1;
+      const rem = kT * TAU - sR;
+      // how much more he could turn before landing if he stays tucked and keeps building spin
+      const alpha = Math.max(1, (10.5 + 7 * airSp) * k * 2.1), w0 = clamp(sW, 0, WMAX), tUp = (WMAX - w0) / alpha;
+      const more = airTL < tUp ? w0 * airTL + 0.5 * alpha * airTL * airTL
+        : (WMAX * WMAX - w0 * w0) / (2 * alpha) + WMAX * (airTL - tUp);
+      const another = rem + TAU < more * 0.92;
+      if (spotLatch && rem < -0.5) spotLatch = false;    // (only if something knocked him past it)
+      // spot the landing once he would come round past upright, or the ground is close and the
+      // flip is mostly done: open up and time the last part of the turn to arrive on his feet
+      if (spotLatch || (!another && sR > 1.2 && (rem < Math.max(sW, 0) * airTL + 0.05 || (airTL < 0.22 && rem < 2.4)))) {
+        spotLatch = true;
+        // he would come round past upright: open up so he arrives on his feet
+        spotting = true;
+        const need = rem / Math.max(airTL + (d > 0 ? 0.012 : -0.015), 0.04);   // the feet reach the ground a touch later in a backflip
+        // opening up can only slow the turn (much): an under-rotated flip stays under-rotated
+        const wGoal = clamp(need, -1, WMAX);
+        const wNew = approach(sW, wGoal, (wGoal > sW ? 5 : 90) * dt);
+        tuckG = airTL > 0.14 ? clamp(wNew / WMAX * 1.4, 0, 1) : 0;
+        tuck = approach(tuck, tuckG, dt * 8);
+        spinL = d * wNew / (1 + 1.2 * tuck);
+        reachUse = smooth(1 - airTL / 0.26);
+      } else {
+        // spin builds steadily while the lean is held, so it takes airtime to get round
+        spinL = clamp(spinL + d * (10.5 + 7 * airSp) * k * dt, -LMAX, LMAX);
+        tuckG = Math.max(natT, 0.9 * k);
+        reachUse = 0;
+      }
+    } else {
+      const n = Math.round(airR / TAU), off = airR - n * TAU;
+      if (Math.abs(off) < 1.3) {
+        // small lean tilts him; a running leap pitches a little forward
+        const goal = clamp(lb, -0.6, 0.6) * 0.6 - 0.14 * clamp(Math.abs(jVx) / 300, 0, 1) * (1 - reach);
+        const acc = clamp(55 * (goal - off) - 11 * airW, -45, 45);
+        spinL += acc / (1 + 1.2 * tuck) * dt;
+      }
+    }
+    if (!spotting) tuck = approach(tuck, tuckG, dt * (mag >= 0.6 ? 10 : 7));
+    reach = approach(reach, reachUse, dt * 7);
+    airW = spinL * (1 + 1.2 * tuck);
+    airR += airW * dt;
+  }
+
+  function completedFlips(r) { return sgn(r) * Math.floor((Math.abs(r) + LAND_OK) / TAU); }
+
+  function airStep(dt) {
+    airT += dt;
+    const [, ccy, vcx, vcy] = comVel();
+    const vU = -vcy;
+    // time until the legs can reach the ground, from the centre of mass (the hips swing round it in a flip)
+    const dh = -ccy - (LAND_H + jComOff);
+    const disc = vU * vU + 2 * G * dh;
+    airTL = disc > 0 ? Math.max(0, (vU + Math.sqrt(disc)) / G) : 0;
+    airControl(dt, vU);
+    airTargets();
+    applyBlend(dt);
+    // muscles on but softer, and purely internal: the centre of mass flies a clean parabola
+    // softer than on the ground, but a flip tuck is held tight against the spin
+    const soft = 0.75 + 0.55 * airGrab;
+    let m = 0, sx = 0, sy = 0;
+    for (let i = 0; i < N; i++) {
+      const mi = 1 / invM[i]; m += mi;
+      if (i === PELV) { fx[i] = 0; fy[i] = 0; ptx[i] = tx[i]; pty[i] = ty[i]; continue; }
+      const vxi = (px[i] - ox[i]) / dt, vyi = (py[i] - oy[i]) / dt;
+      const [kp, kd] = GAIN[i];
+      const vtx = clamp((tx[i] - ptx[i]) / dt, -1600, 1600), vty = clamp((ty[i] - pty[i]) / dt, -1600, 1600);
+      const sf = i >= EA ? soft + 0.6 * airGrab : soft;
+      fx[i] = sf * (kp * (tx[i] - px[i]) + kd * (vtx - vxi));
+      fy[i] = sf * (kp * (ty[i] - py[i]) + kd * (vty - vyi));
+      sx += fx[i] * mi; sy += fy[i] * mi;
+      ptx[i] = tx[i]; pty[i] = ty[i];
+    }
+    for (let i = 0; i < N; i++) { fx[i] -= sx / m; fy[i] -= sy / m - G; }
+    for (let i = 0; i < N; i++) {
+      const nx = px[i] + (px[i] - ox[i]) + fx[i] * dt * dt;
+      const ny = py[i] + (py[i] - oy[i]) + fy[i] * dt * dt;
+      ox[i] = px[i]; oy[i] = py[i]; px[i] = nx; py[i] = ny;
+    }
+    spinTo(-face * airW, 1 - Math.exp(-dt * 16));
+    contact.fill(0);
+    for (let it = 0; it < ITER; it++) {
+      for (const [a, b, len] of CONS) {
+        const dx = px[b] - px[a], dy = py[b] - py[a];
+        const d = Math.hypot(dx, dy) || 1e-6;
+        const diff = (d - len) / d, w = invM[a] + invM[b];
+        const wa = invM[a] / w, wb = invM[b] / w;
+        px[a] += dx * diff * wa; py[a] += dy * diff * wa;
+        px[b] -= dx * diff * wb; py[b] -= dy * diff * wb;
+      }
+      for (let i = 0; i < N; i++) {
+        if (py[i] > -RAD[i]) {
+          py[i] = -RAD[i];
+          if (oy[i] < py[i]) oy[i] = py[i] + (oy[i] - py[i]) * -0.15;
+          contact[i] = 1;
+        }
+      }
+    }
+    for (let i = 0; i < N; i++) if (contact[i]) { const v = px[i] - ox[i]; ox[i] = px[i] - v * (1 - FRIC[i]); }
+    for (let i = 0; i < N; i++) if (!Number.isFinite(px[i]) || !Number.isFinite(py[i]) || Math.abs(px[i] - px[PELV]) > 400) {
+      const x0 = Number.isFinite(px[PELV]) ? px[PELV] : 0;
+      resetPose(x0); vCmd = 0; vAct = 0; aCmd = 0; phase = 'up'; strength = 1; fallDir = null; jst = 0;
+      stopState = 0; skidAmt = 0; stumbleAmt = 0; return;
+    }
+    // measured rotation (unwrapped torso angle less the pose's own lean)
+    const ta = torsoAngle();
+    airTorso += wrapPi(ta - airTorsoPrev); airTorsoPrev = ta;
+    airRot = -face * (airTorso - face * airLeanP - airTh0);
+    const [, , vx2, vy2] = comVel();
+    vAct = vx2;
+    const hNow = -py[PELV];
+    airMaxH = Math.max(airMaxH, hNow - STAND_H);
+    hipLP += (hNow - hipLP) * Math.min(1, dt * 5);
+    comBodyLP += (0 - comBodyLP) * Math.min(1, dt * 6);
+    const off = Math.abs(wrapPi(airRot));
+    balance += (clamp(0.8 * off / 0.9, 0, 1) - balance) * Math.min(1, dt * 12);
+    if (airT > 0.06) {
+      const feet = contact[AA] || contact[AB] || contact[TA] || contact[TB];
+      const body = contact[HEAD] || contact[NECK] || contact[PELV] || contact[HA] || contact[HB] ||
+        contact[EA] || contact[EB] || contact[KA] || contact[KB];
+      if (body || (feet && vy2 > 0)) land(!!body, vx2, vy2);
+      else if (feet && airT > 2.5) land(false, vx2, vy2);
+    }
+  }
+
+  function land(bodyHit, vcx, vcy) {
+    const ta = torsoAngle();
+    const errF = wrapPi(ta - face * airLeanP) * face;        // + = pitched forward of his landing pose
+    const errEff = errF - clamp(0.02 * airW, -0.12, 0.12);      // still turning: a little credit for where he is going
+    const impact = Math.max(0, vcy);
+    const flips = completedFlips(airRot);
+    const feetX = (px[TA] + px[TB]) / 2;
+    const rec = { height: airMaxH, distance: Math.abs(feetX - takeX), airTime: airT, flips, landing: 'clean', power: jPow };
+    jCool = JUMP_COOL; landShowT = 1.2;
+    dust(feetX, Math.round(6 + impact / 45), 70 + impact * 0.25, 20 + impact * 0.06, 5 + impact / 90, 0);
+    if (bodyHit || Math.abs(errEff) > LAND_OK) {
+      rec.landing = 'bail';
+      rec.flips = Math.abs(wrapPi(airRot)) < LAND_OK ? flips : sgn(airRot) * Math.floor(Math.abs(airRot) / TAU);
+      lastJump = rec; jst = 0; landC = 0; landHold = 0; blendT = 0;
+      if (impact > 380) shakeT = 0.15;
+      vAct = vcx;
+      fall(errEff > 0 ? 'forward' : 'back', vcx);
+      return;
+    }
+    const hard = impact > HARD_V || (Math.abs(errEff) > 0.3 && impact > 330);
+    const stuck = !hard && Math.abs(errEff) < 0.12 && Math.abs(airW) < 2.5 && Math.abs(vcx) < 60;
+    rec.landing = hard ? 'hard' : stuck ? 'stuck' : 'clean';
+    rec.flips = Math.round(airRot / TAU);  // on his feet, so the turn was close to whole flips
+    lastJump = rec;
+    jst = 4; jT = 0;
+    vCmd = vcx; vAct = vcx; aCmd = 0;
+    shiftX = bodyShift(); base = px[PELV] - shiftX;
+    lh = -py[PELV]; lv = -vcy;
+    if (rec.flips) lv = Math.min(lv, -320);   // coming out of a flip he sinks into it
+    holdX[0] = px[AA]; holdX[1] = px[AB];
+    const moving = Math.abs(vcx) > 60;
+    landHoldDur = moving ? lerp(0.14, 0, clamp(Math.abs(vcx) / 250, 0, 1)) : 0.5;   // running on: the gait takes the feet
+    landHold = 1;
+    if (moving) phi = 0.02;                // the lead leg (A) starts its stance
+    hardT = hard && Math.abs(vcx) > 180 ? 0.6 : 0;
+    if (hardT) vCmd *= 0.88;
+    if (hard) shakeT = 0.15;
+    leanArmed = false; graceT = 0.4; overT = 0; catchT = 0; catchCount = 0; stopState = 0;
+    tuck = 0; reach = 0;
+    dampSpin(0.7);                         // legs and hips soak up what is left of the spin
+    startBlend(0.06);
+  }
+
   function step(dt) {
     simTime += dt;
     phaseT += dt;
@@ -395,6 +874,45 @@
     // the body follows the left-stick dot
     comXs += (input.cx - comXs) * Math.min(1, dt * 8);
     comYs += (input.cy - comYs) * Math.min(1, dt * 5);
+    const cNow = crouchOf(comYs);
+    crouchHeld = crouchOf(input.cy) > 0.3 ? crouchHeld + dt : 0;
+    if (cNow < crouchSpd) crouchSpd += (cNow - crouchSpd) * Math.min(1, dt * 6);
+    else if (crouchHeld > 0.5) crouchSpd += (cNow - crouchSpd) * Math.min(1, dt * 2.5);
+    stepParts(dt);
+    shakeT = Math.max(0, shakeT - dt);
+    landShowT = Math.max(0, landShowT - dt);
+
+    // ---- jump: one take-off per new gesture count (StickInput.read().jump) ----
+    jCool = Math.max(0, jCool - dt);
+    if (input.jc !== null) {
+      if (jLastCount === null) jLastCount = input.jc;            // a count already there on load is not a jump
+      else if (input.jc !== jLastCount) {
+        // a flick while landing is kept for a moment (fires once the legs are ready); one
+        // mid-air, lying down or getting up is ignored
+        if (input.jc > jLastCount && up && (jst === 0 || jst === 4)) { jQueue = 0.4; jQueuePow = input.jp; }
+        jLastCount = input.jc;
+      }
+    }
+    jQueue = Math.max(0, jQueue - dt);
+    if (jQueue > 0 && up && (jst === 0 || (jst === 4 && jT > 0.12)) && jCool <= 0 && strength > 0.9) { jQueue = 0; startJump(jQueuePow); }
+    if (jst === 1 || jst === 2) {
+      jT += dt;
+      if (jst === 1 && jT >= jLoadDur) { jst = 2; jT = 0; jH0 = -py[PELV]; jPushLean0 = torsoAngle() * face; startBlend(0.03); }
+      else if (jst === 2 && jT >= jPushDur) release();
+    }
+    if (jst === 3) { airStep(dt); return; }
+    if (jst === 4) {
+      // landing: a spring-damper hip height takes the impact, deeper for a harder landing
+      jT += dt;
+      const hT = hipTarget(), w = 6.5, z = 0.6;
+      lv += (w * w * (hT - lh) - 2 * z * w * lv) * dt; lh += lv * dt;
+      if (lh < 38) { lh = 38; if (lv < 0) lv = 0; }
+      landC = clamp((hT - lh) / (STAND_H * CROUCH_DROP), 0, 1);
+      landHold = landHoldDur > 0 ? Math.max(0, 1 - jT / landHoldDur) : 0;
+      if ((jT > 0.3 && Math.abs(lh - hT) < 1.5 && Math.abs(lv) < 12) || jT > 1.6) { jst = 0; landC = 0; landHold = 0; }
+    }
+    hardT = Math.max(0, hardT - dt);
+    const jumping = jst !== 0;
 
     const stickIdle = input.mx === 0;
     des = up ? targetSpeed(input.mx) : 0;
@@ -407,7 +925,7 @@
     if (up && stickIdle) {
       const over = Math.abs(comXs) > CATCH_AT;
       if (Math.abs(comXs) < CATCH_AT - 0.15) catchCount = 0;
-      if (catchT <= 0 && catchCool <= 0 && over && Math.abs(vCmd) < 30 && leanArmed && graceT <= 0) {
+      if (catchT <= 0 && catchCool <= 0 && over && Math.abs(vCmd) < 30 && leanArmed && graceT <= 0 && !jumping) {
         if (catchCount >= CATCH_MAX) catchFall = sgn(comXs * face);
         else { catchT = 0.42; catchDir = sgn(comXs); catchCount++; }
       }
@@ -417,7 +935,7 @@
 
     // ---- hard stop from speed: latch, then skid (leaning back) or stumble and go down ----
     const backNow = -sgn(vAct) * (Math.abs(input.cx) > Math.abs(comXs) ? input.cx : comXs);
-    if (up && stopState === 0 && Math.abs(vAct) > STOP_AT * VMAX && des * sgn(vAct) < 40) {
+    if (up && stopState === 0 && (jst === 0 || jst === 4) && Math.abs(vAct) > STOP_AT * VMAX && des * sgn(vAct) < 40) {
       stopState = 1; stopT = 0; stopDir = sgn(vAct);
     }
     if (stopState) {
@@ -429,6 +947,8 @@
     }
     skidAmt = approach(skidAmt, stopState === 2 ? 1 : 0, dt * 6);
     stumbleAmt = stopState === 1 ? smooth(stopT / STUMBLE_T) : approach(stumbleAmt, 0, dt * 4);
+    // hard landing at speed: a stumbling step or two
+    if (hardT > 0) stumbleAmt = Math.max(stumbleAmt, 0.6 * Math.sin(PI * (1 - hardT / 0.6)));
 
     // ---- ramp the command; leaning into the run charges, leaning back brakes ----
     const travel = Math.sign(des) || Math.sign(vCmd) || face;
@@ -440,12 +960,13 @@
     if (stopState === 1) rate = 300;          // stumbling: momentum carries him on
     else if (stopState === 2) rate = 1500;    // skidding: hard braking
     const prevV = vCmd;
-    vCmd += clamp((stopState ? 0 : des) - vCmd, -rate * dt, rate * dt);
+    // pushing off: his speed carries through the take-off (no braking or charging mid-push)
+    if (jst !== 1 && jst !== 2) vCmd += clamp((stopState ? 0 : des) - vCmd, -rate * dt, rate * dt);
     aCmd += ((vCmd - prevV) / dt - aCmd) * Math.min(1, dt * 8);
 
     // ---- facing: turn only once he has stopped going the other way ----
     const oldFace = face;
-    if (up && !stickIdle && !stopState) {
+    if (up && !stickIdle && !stopState && jst !== 1 && jst !== 2) {
       if (Math.abs(vCmd) > 12) face = sgn(vCmd);
       else if (Math.abs(input.mx) > 0.05 && des !== 0 && sgn(des) !== face && vCmd * des >= 0) face = sgn(des);
     }
@@ -520,8 +1041,13 @@
       const settle = des !== 0 ? 3 : Math.abs(vCmd) > 1 && Math.abs(vCmd) < 40 ? 12 : vCmd === 0 ? 0.5 : 3;
       base += vCmd * dt + clamp(px[PELV] - shiftX - base, -40, 40) * settle * dt;
       if (prevV !== 0 && vCmd === 0 && des === 0) base = px[PELV] - shiftX;   // just stopped: plant here
+      // take-off and landing: a planted foot checks the hips for a moment; the anchor stays with
+      // the body so it doesn't spring them forward afterwards (only the speed match pulls)
+      if (jst !== 0 && Math.abs(vCmd) > 30) base = px[PELV] - shiftX;
     } else base = px[PELV];
     computeTargets();
+    if (jst === 1 || jst === 2) takeoffTargets();
+    applyBlend(dt);
     if (!haveTargets) { for (let i = 0; i < N; i++) { ptx[i] = tx[i]; pty[i] = ty[i]; } haveTargets = true; }
 
     // limp tone: falling forward, the arms reach out to catch him
@@ -541,8 +1067,14 @@
         // standing still he plants himself: a firmer hold over the feet, so a squat or a stop
         // doesn't sway or creep
         const still = phase === 'up' && des === 0 && vCmd === 0 && catchT <= 0 ? 1 : 0;
-        ax = st * ((14 + 20 * still) * (vCmd - vxi) + (40 + 110 * still) * clamp(goal - px[i], -30, 30));
-        ay += st * (1300 * (ty[i] - py[i]) - 65 * vyi) - st * G;
+        const kv = jst !== 0 && Math.abs(vCmd) > 30 ? 30 : 14 + 20 * still;   // take-off / landing: carry the speed through
+        ax = st * (kv * (vCmd - vxi) + (40 + 110 * still) * clamp(goal - px[i], -30, 30));
+        if (jst === 2 || jst === 1 || jst === 4) {
+          // take-off / landing: the hips follow a moving height target, so feed its speed forward
+          const vty = clamp((ty[i] - pty[i]) / dt, -1200, 1200);
+          const kp = jst === 2 ? 2600 : 1500, kd = jst === 2 ? 100 : 75;
+          ay += st * (kp * (ty[i] - py[i]) + kd * (vty - vyi)) - st * G;
+        } else ay += st * (1300 * (ty[i] - py[i]) - 65 * vyi) - st * G;
       } else {
         const si = Math.max(st, tone[i]);
         const [kp, kd] = GAIN[i];
@@ -620,6 +1152,19 @@
       }
     }
 
+    if (jst === 4 || (jst === 0 && jCool > 0 && phase === 'up')) {
+      // landing: the legs take the impact; nothing (a leftover spin, a leg springing out of
+      // the squat) may shoot the hips on faster than he was going
+      const maxV = Math.max(Math.abs(vCmd), 60) * 1.1 * dt;
+      const moved = px[PELV] - pelvX0;
+      if (Math.abs(moved) > maxV) {
+        const sh = moved - Math.sign(moved) * maxV;
+        for (let i = 0; i < N; i++) { px[i] -= sh; ox[i] -= sh; }
+      }
+      const vp = px[PELV] - ox[PELV];
+      if (Math.abs(vp) > maxV) { const ex = vp - Math.sign(vp) * maxV; for (let i = 0; i < N; i++) ox[i] += ex; }
+    }
+
     // safety net: if the solver ever blows up, stand him back up
     for (let i = 0; i < N; i++) if (!Number.isFinite(px[i]) || !Number.isFinite(py[i]) || Math.abs(px[i] - px[PELV]) > 400) {
       const x0 = Number.isFinite(px[PELV]) ? px[PELV] : 0;
@@ -645,7 +1190,8 @@
       if (stickIdle && catchCount > 0 && Math.abs(comXs) > CATCH_AT) show = Math.max(show, 0.8 + 0.08 * catchCount);
       if (stopState === 1) show = Math.max(show, 0.8 + 0.2 * stopT / STUMBLE_T);
       const ta = torsoAngle();
-      if (overT >= FALL_HOLD) fall(dir > 0 ? 'forward' : 'back');
+      if (jumping) { overT = 0; if (Math.abs(ta) > 1.5) fall(ta * face > 0 ? 'forward' : 'back'); }
+      else if (overT >= FALL_HOLD) fall(dir > 0 ? 'forward' : 'back');
       else if (catchFall) fall(catchFall > 0 ? 'forward' : 'back');
       else if (stopState === 1 && stopT >= STUMBLE_T) fall('forward');
       else if (Math.abs(ta) > 1.4 || -py[PELV] < Math.max(12, hipTarget() - 44)) fall(ta * face > 0 ? 'forward' : 'back');
@@ -685,13 +1231,24 @@
       // body's own centre-of-mass offset in stick units (lean minus the automatic running /
       // squat lean, low-passed), so it sits on the stick dot when nothing unusual is happening
       comBody: { x: clamp(comBodyLP, -1, 1), y: clamp(-crouch, -1, 1) },
+      // v3 jump
+      airborne: jst === 3,
+      air: jst === 3 ? { t: airT, height: hipY - STAND_H, maxHeight: airMaxH, flips: completedFlips(airRot), rot: airRot } : null,
+      lastJump: lastJump ? Object.assign({}, lastJump) : null,
+      jumps,
+      jumpLoad: phase === 'up' && jst !== 3 ? input.jl : 0,
+      // extras: take-off stage, spin rate (rad/s, + = backward) and tuck, for the HUD
+      jump: ['', 'load', 'push', 'air', 'land'][jst] || null, spin: jst === 3 ? airW : 0, tuck: jst === 3 ? tuck : 0,
     };
   }
 
   // ---------- rendering ----------
   const canvas = document.getElementById('stage');
   const ctx = canvas ? canvas.getContext('2d') : null;
-  let W = 0, H = 0, dpr = 1, camX = 0;
+  let W = 0, H = 0, dpr = 1, camX = 0, camY = 0;
+  const trail = [];             // ghost silhouettes while flying fast: { x, y, age }
+  let trailTick = 0, lastRender = 0;
+  const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   function resize() {
     if (!canvas) return;
@@ -778,10 +1335,12 @@
   function drawFigure(scale, groundY) {
     const X = i => (px[i] - camX) * scale + W / 2;
     const Y = i => groundY + py[i] * scale;
-    // shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
-    const shW = 26 + clamp(-py[PELV], 0, 90) * 0.1;
-    ctx.beginPath(); ctx.ellipse(X(PELV), groundY + 2 * scale, shW * scale, 4 * scale, 0, 0, TAU); ctx.fill();
+    // shadow: shrinks and fades as he leaves the ground
+    const up = Math.max(0, Math.min(-py[AA], -py[AB], -py[PELV] + 10) - 4);
+    const sk = 1 / (1 + up / 110);
+    ctx.fillStyle = `rgba(0,0,0,${(0.28 * (0.35 + 0.65 * sk)).toFixed(3)})`;
+    const shW = (26 + clamp(-py[PELV], 0, 90) * 0.1) * (0.45 + 0.55 * sk);
+    ctx.beginPath(); ctx.ellipse(X(PELV), groundY + 2 * scale, shW * scale, 4 * scale * (0.6 + 0.4 * sk), 0, 0, TAU); ctx.fill();
 
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     const seg = (pts, w, col) => {
@@ -821,6 +1380,30 @@
     seg([NECK, EA, HA], 7.5, near);
   }
 
+  // Faint copies of where he just was, one flat colour.
+  function drawGhost(g, scale, groundY, alpha) {
+    const X = i => (g.x[i] - camX) * scale + W / 2, Y = i => groundY + g.y[i] * scale;
+    ctx.strokeStyle = `rgba(27,31,36,${alpha.toFixed(3)})`; ctx.fillStyle = ctx.strokeStyle;
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const seg = (pts, w) => {
+      ctx.lineWidth = w * scale; ctx.beginPath(); ctx.moveTo(X(pts[0]), Y(pts[0]));
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(X(pts[k]), Y(pts[k]));
+      ctx.stroke();
+    };
+    seg([PELV, NECK, HEAD], 14); seg([PELV, KA, AA, TA], 9); seg([PELV, KB, AB, TB], 9);
+    seg([NECK, EA, HA], 7); seg([NECK, EB, HB], 7);
+    ctx.beginPath(); ctx.arc(X(HEAD), Y(HEAD), 11 * scale, 0, TAU); ctx.fill();
+  }
+
+  function drawDust(scale, groundY) {
+    for (const q of parts) {
+      const u = q.life / q.max;
+      const r = q.r * (1 + 1.6 * u) * scale;
+      ctx.fillStyle = `rgba(226,234,240,${(0.5 * (1 - u) * (1 - u)).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc((q.x - camX) * scale + W / 2, groundY + q.y * scale - r * 0.4, r, 0, TAU); ctx.fill();
+    }
+  }
+
   // Fallback when hud.js is missing: just the status word.
   function drawStatusWord(state) {
     const pad = W < 480 ? 12 : 20;
@@ -828,6 +1411,8 @@
     let label = names[state.gait] || 'Standing';
     if (phase === 'fallen') label = 'Whoops!';
     else if (phase === 'rising') label = 'Getting up';
+    else if (state.airborne) label = Math.abs(state.air.rot) > 2 ? (state.air.rot > 0 ? 'Backflip!' : 'Frontflip!') : 'Jump!';
+    else if (landShowT > 0 && lastJump) label = { stuck: 'Stuck it!', hard: 'Hard landing', clean: 'Landed', bail: 'Bail!' }[lastJump.landing];
     else if (state.crouch > 0.5) label = state.gait === 'idle' ? 'Crouching' : 'Crouch-walking';
     const big = clamp(W * 0.075, 24, 52);
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
@@ -848,9 +1433,37 @@
     const scale = clamp((groundY * 0.6) / 170, 0.5, 2.4);
     const look = clamp(vAct * 0.2, -W * 0.1 / scale, W * 0.1 / scale);
     camX += (px[PELV] + look - camX) * 0.08;
-    drawBackground(scale, groundY);
-    drawGround(scale, groundY);
-    drawFigure(scale, groundY);
+    // high jumps: the camera rises a little so his head stays in view (the ground slides down,
+    // never more than ~13% of the view, so it stays on screen)
+    let top = 0;
+    for (let i = 0; i < N; i++) top = Math.max(top, -py[i] + RAD[i]);
+    const camGoal = clamp(top + H * 0.13 / scale - groundY / scale, 0, H * 0.13 / scale);
+    camY += (camGoal - camY) * (camGoal > camY ? 0.18 : 0.07);
+    const gY = groundY + camY * scale;
+    const now = performance.now();
+    const fdt = lastRender ? Math.min(0.1, (now - lastRender) / 1000) : 0;
+    lastRender = now;
+    const calm = reduceMotion();
+    let sx = 0, sy = 0;
+    if (shakeT > 0 && !calm) {
+      const a = 3 * (shakeT / 0.15);
+      sx = Math.sin(now * 0.09) * a; sy = Math.cos(now * 0.13) * a * 0.7;
+    }
+    ctx.save();
+    ctx.translate(sx, sy);
+    drawBackground(scale, gY);
+    drawGround(scale, gY);
+    // ghost trail while flying fast (or spinning)
+    for (const g of trail) g.age += fdt;
+    while (trail.length && trail[0].age > 0.12) trail.shift();
+    const [, , cvx, cvy] = jst === 3 ? comVel() : [0, 0, 0, 0];
+    if (jst === 3 && !calm && (Math.hypot(cvx, cvy) > 330 || Math.abs(airW) > 6)) {
+      if (++trailTick % 2 === 0) { trail.push({ x: Float64Array.from(px), y: Float64Array.from(py), age: 0 }); if (trail.length > 3) trail.shift(); }
+    }
+    for (const g of trail) drawGhost(g, scale, gY, 0.11 * (1 - g.age / 0.12));
+    drawFigure(scale, gY);
+    drawDust(scale, gY);
+    ctx.restore();
     const state = getState();
     const hud = window.Hud;
     if (hud && typeof hud.draw === 'function' && !hudFailed) {
@@ -890,9 +1503,12 @@
       else mx = r.mode === 'idle' ? 0 : num(r.x);
       const com = r.com && typeof r.com === 'object' ? r.com : {};
       const mode = r.mode === 'walk' || r.mode === 'run' ? r.mode : (mx === 0 ? 'idle' : Math.abs(mx) < 0.6 ? 'walk' : 'run');
+      const j = r.jump && typeof r.jump === 'object' ? r.jump : null;
+      const jc = j && Number.isFinite(j.count) ? j.count : null;
       return {
         connected: !!r.connected, source: r.source || 'none', id: r.id || '',
         mx, cx: num(com.x), cy: num(com.y), mode, raw: r,
+        jc, jp: j && Number.isFinite(j.power) ? clamp(j.power, 0.25, 1) : 0.75, jl: j ? clamp(Number(j.load) || 0, 0, 1) : 0,
       };
     } catch (e) {
       return NO_INPUT;
@@ -942,6 +1558,7 @@
       const n = Math.max(0, Math.min(Math.round((Number(seconds) || 0) / DT), 120 * 60));
       for (let i = 0; i < n; i++) { input = readInput(); step(DT); }
       camX = px[PELV]; // keep him on screen after a jump in time
+      trail.length = 0;
       return getState();
     },
   };

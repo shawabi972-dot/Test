@@ -29,7 +29,14 @@
     lean: { axis: 3, invert: false, centre: 0, min: -1, max: 1 },
     height: { axis: 2, invert: false, min: -1, max: 1 }
   };
-  var calOpen = false;          // calibration panel is showing: the game gets neutral input
+  var calOpen = false;
+  // Jump flick on the left stick's up/down: pull down (load), then snap up fast.
+  var JUMP_LOAD_Y = -0.45;      // y at or below this "loads" a jump
+  var JUMP_RISE = 0.8;          // must rise at least this much from the lowest point...
+  var JUMP_TOP_Y = -0.15;       // ...to at least this height...
+  var JUMP_WINDOW_MS = 300;     // ...within this long after leaving the bottom
+  var JUMP_COOLDOWN_MS = 350;
+  var jg = { loaded: false, minY: 0, lowT: 0, count: 0, power: 0, lastT: -1e9, kbQueued: 0 };          // calibration panel is showing: the game gets neutral input
   var blocked = false;          // navigator.getGamepads threw (sandboxed iframe etc.)
   var keys = { left: false, right: false, shift: false, up: false, down: false, leanL: false, leanR: false };
   var smoothers = { move: { value: 0, t: 0, key: '' }, lean: { value: 0, t: 0, key: '' } };
@@ -236,10 +243,11 @@
     else if (c === 'KeyS' || (!c && (k === 's' || k === 'S'))) keys.down = down;
     else if (c === 'KeyA' || (!c && (k === 'a' || k === 'A'))) keys.leanL = down;
     else if (c === 'KeyD' || (!c && (k === 'd' || k === 'D'))) keys.leanR = down;
+    else if (c === 'Space' || k === ' ') { if (down && !e.repeat) jg.kbQueued = e.shiftKey ? 1 : 0.75; }
     else if (k === 'Shift') { keys.shift = down; handled = false; }
     else handled = false;
     if (typeof e.shiftKey === 'boolean' && k !== 'Shift') keys.shift = e.shiftKey;
-    if (handled && down && (k === 'ArrowLeft' || k === 'ArrowRight') && e.preventDefault) e.preventDefault();
+    if (handled && down && (k === 'ArrowLeft' || k === 'ArrowRight' || c === 'Space' || k === ' ') && e.preventDefault) e.preventDefault();
   }
   function clearKeys() {
     keys.left = keys.right = keys.shift = keys.up = keys.down = keys.leanL = keys.leanR = false;
@@ -301,7 +309,8 @@
       out.com.y = kbHeight();
     }
 
-    if (calOpen) { out.move.x = 0; out.com.x = 0; out.com.y = 0; }
+    if (calOpen) { out.move.x = 0; out.com.x = 0; out.com.y = 0; jg.loaded = false; jg.kbQueued = 0; }
+    out.jump = jumpStep(clamp(out.com.y, -1, 1));
     out.move.x = noNegZero(clamp(out.move.x, -1, 1));
     out.com.x = noNegZero(clamp(out.com.x, -1, 1));
     out.com.y = noNegZero(clamp(out.com.y, -1, 1));
@@ -311,6 +320,35 @@
     out.speed = Math.abs(out.move.x);
     out.mode = modeOf(out.move.x);
     return out;
+  }
+
+  // ---------- jump gesture ----------
+  // Time-based and idempotent, so it is safe however often read() is called.
+  function jumpStep(y) {
+    var t = now();
+    if (jg.kbQueued) { fireJump(t, jg.kbQueued); jg.kbQueued = 0; }
+    if (y <= JUMP_LOAD_Y) {
+      if (!jg.loaded || y <= jg.minY) { jg.minY = y; }
+      if (!jg.loaded) jg.loaded = true;
+      if (y <= jg.minY + 0.05) jg.lowT = t;          // last moment the stick was at the bottom
+    } else if (jg.loaded) {
+      var rise = y - jg.minY, dt = t - jg.lowT;
+      if (rise >= JUMP_RISE && y >= JUMP_TOP_Y && dt <= JUMP_WINDOW_MS) {
+        var depth = clamp((-jg.minY - 0.45) / 0.55, 0, 1);     // how deep the crouch was
+        var snap = clamp(1 - (dt - 60) / 240, 0, 1);           // how fast the flick was
+        var top = clamp((y - JUMP_TOP_Y) / (1 - JUMP_TOP_Y), 0, 1); // how far up it went
+        fireJump(t, clamp(0.25 + 0.35 * depth + 0.25 * snap + 0.15 * top, 0.25, 1));
+        jg.loaded = false;
+      } else if (dt > JUMP_WINDOW_MS) {
+        jg.loaded = false;                            // stood up slowly: no jump
+      }
+    }
+    var load = y < -0.2 ? clamp((-y - 0.2) / 0.8, 0, 1) : 0;
+    return { count: jg.count, power: jg.power, load: load, ago: jg.count ? t - jg.lastT : -1 };
+  }
+  function fireJump(t, power) {
+    if (t - jg.lastT < JUMP_COOLDOWN_MS) return;
+    jg.count++; jg.power = power; jg.lastT = t;
   }
 
   // ---------- calibration / detection ----------
@@ -677,7 +715,7 @@
     gCom.appendChild(sHeight);
     panel.appendChild(gCom);
 
-    panel.appendChild(el('p', 'si-keys', 'No radio: \u2190/\u2192 move (Shift = faster), W/S up/crouch, A/D lean (Shift = harder)'));
+    panel.appendChild(el('p', 'si-keys', 'No radio: \u2190/\u2192 move (Shift = faster), W/S up/crouch, A/D lean (Shift = harder), Space jump (or S then W quickly)'));
     mount.appendChild(panel);
 
     return { panel: panel, status: status, hint: hint, note: noteEl, devSel: devSel, devSig: null, roles: roles, bar: bar, fill: fill,
@@ -1209,6 +1247,7 @@
     DEADZONE: DEADZONE,
     COM_DEADZONE: COM_DEADZONE,
     RUN_AT: RUN_AT,
+    JUMP: { LOAD_Y: JUMP_LOAD_Y, RISE: JUMP_RISE, TOP_Y: JUMP_TOP_Y, WINDOW_MS: JUMP_WINDOW_MS },
     init: init,
     read: read,
     calibrate: function () { openCalibration(); }

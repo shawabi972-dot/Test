@@ -68,3 +68,23 @@ window.__game.state() returns:
     balance: number,          // 0 = perfectly balanced .. 1 = about to fall
     fallDir: "forward"|"back"|null }   // set when fallen
 hipY is hip height above ground in world px (positive up), ~78-80 standing normally.
+
+## v3: Jump (added on top of v2; everything above still holds)
+Gesture (input.js, done): pull the LEFT stick down (height y <= -0.45) and snap it up (rise >= 0.8 to y >= -0.15)
+within 300 ms of leaving the bottom => one jump. Slowly standing up does NOT jump. Keyboard: Space (0.75, Shift+Space 1.0),
+or S then W quickly. Cooldown 350 ms. No jumps while the calibration panel is open.
+StickInput.read().jump = {
+  count: int,     // increments once per jump gesture; game.js keeps the last count it acted on
+  power: 0.25..1, // strength of the LAST gesture (deeper crouch + faster snap + higher top = more)
+  load: 0..1,     // live: how far the stick is pulled down right now (for a "charge" meter)
+  ago: ms         // time since the last gesture, -1 if none yet
+}
+Note: the throttle has no spring, so after a jump the stick usually stays up (he stands tall); that's fine.
+
+game.js adds to __game.state():
+  airborne: bool,          // feet off the ground in a jump (not during a fall)
+  air: { t, height, maxHeight, flips, rot } | null   // while airborne: time in air (s), current hip height above
+                                                      //   normal stance (px), max so far, completed flips (+ back, - front), body rotation (rad)
+  lastJump: { height, distance, airTime, flips, landing: "clean"|"stuck"|"hard"|"bail", power } | null
+  jumps: int               // number of take-offs so far
+  jumpLoad: 0..1           // mirrors input jump.load while grounded (crouch charge)
