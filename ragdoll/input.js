@@ -23,6 +23,7 @@
   var DEFAULTS = { move: 0, lean: 3, height: 2 };
 
   var settings = {
+    padId: '',                  // '' = auto (the controller you last moved), else a gamepad id
     move: { axis: 0, invert: false, centre: 0 },
     lean: { axis: 3, invert: false, centre: 0 },
     height: { axis: 2, invert: false }
@@ -33,6 +34,8 @@
   var detect = null;            // { role, start, first[], min[], max[] }
   var settle = null;            // { role, axis, start, last, stableSince }
   var lastPad = null;
+  var activity = {};            // pad index -> { snap: string, at: ms } for "the one you're moving"
+  var padList = [];             // connected pads seen on the last findPad()
   var ui = null;
   var note = '';                // transient message shown under the status line
   var noteUntil = 0;
@@ -56,7 +59,10 @@
     try {
       if (raw) {
         var s = JSON.parse(raw);
-        if (s && typeof s === 'object') ROLES.forEach(function (r) { applyRole(r, s[r]); });
+        if (s && typeof s === 'object') {
+          ROLES.forEach(function (r) { applyRole(r, s[r]); });
+          if (typeof s.padId === 'string') settings.padId = s.padId.slice(0, 200);
+        }
         return;
       }
       // One-time migration: v1 only knew one stick, which is today's Move role.
@@ -70,6 +76,7 @@
     try {
       window.localStorage.setItem(STORE_KEY, JSON.stringify({
         v: 2,
+        padId: settings.padId,
         move: { axis: settings.move.axis, invert: settings.move.invert, centre: settings.move.centre },
         lean: { axis: settings.lean.axis, invert: settings.lean.invert, centre: settings.lean.centre },
         height: { axis: settings.height.axis, invert: settings.height.invert }
@@ -88,15 +95,44 @@
       blocked = true;     // e.g. SecurityError inside a sandboxed iframe
       return null;
     }
-    if (!pads) return null;
-    var first = null;
+    if (!pads) { padList = []; return null; }
+    var list = [], t = now();
     for (var i = 0; i < pads.length; i++) {
       var p = pads[i];
       if (!p || p.connected === false) continue;
-      if (PREFERRED.test(p.id || '')) return p;
-      if (!first) first = p;
+      list.push(p);
+      noteActivity(p, t);
     }
-    return first;
+    padList = list;
+    if (!list.length) return null;
+    // 1. The controller the player chose in the panel, if it is connected.
+    if (settings.padId) {
+      for (var j = 0; j < list.length; j++) if (list[j].id === settings.padId) return list[j];
+    }
+    // 2. Auto: whichever controller was moved most recently (so a phantom or idle device
+    //    listed first can't hide the one in your hands).
+    var best = null, bestAt = -1;
+    for (var k = 0; k < list.length; k++) {
+      var a = activity[list[k].index];
+      if (a && a.at > bestAt) { best = list[k]; bestAt = a.at; }
+    }
+    if (best) return best;
+    // 3. Nothing moved yet: a RadioMaster if present, else the first one.
+    for (var m = 0; m < list.length; m++) if (PREFERRED.test(list[m].id || '')) return list[m];
+    return list[0];
+  }
+
+  // Remember when each pad last changed (stick moved > 0.15 or a button changed).
+  function noteActivity(p, t) {
+    var axes = p.axes || [], btns = p.buttons || [];
+    var a = activity[p.index];
+    var snapA = [], snapB = '';
+    for (var i = 0; i < axes.length; i++) snapA.push(Number(axes[i]) || 0);
+    for (var j = 0; j < btns.length; j++) snapB += (btns[j] && btns[j].pressed) ? '1' : '0';
+    if (!a || a.id !== p.id) { activity[p.index] = { id: p.id, axes: snapA, btns: snapB, at: -1 }; return; }
+    var moved = a.btns !== snapB;
+    for (var k = 0; !moved && k < snapA.length; k++) if (Math.abs(snapA[k] - (a.axes[k] || 0)) > 0.15) moved = true;
+    if (moved) { a.axes = snapA; a.btns = snapB; a.at = t; }
   }
 
   function axisValue(pad, i) {
@@ -513,6 +549,21 @@
     noteEl.setAttribute('aria-live', 'polite');
     panel.appendChild(status); panel.appendChild(hint); panel.appendChild(noteEl);
 
+    var devRow = el('div', 'si-row');
+    var devLabel = el('label', 'si-gt', 'Controller');
+    var devSel = document.createElement('select');
+    devSel.id = 'si-device';
+    devSel.className = 'si-select';
+    devLabel.setAttribute('for', 'si-device');
+    devRow.appendChild(devLabel); devRow.appendChild(devSel);
+    panel.appendChild(devRow);
+    devSel.addEventListener('change', function () {
+      settings.padId = devSel.value === '__auto' ? '' : devSel.value;
+      save();
+      resetSmooth('move', 0, 'none'); resetSmooth('lean', 0, 'none');
+      flash(settings.padId ? 'Using the controller you picked.' : 'Auto: using whichever controller you move.');
+    });
+
     var roles = {};
 
     // Move
@@ -567,7 +618,7 @@
     panel.appendChild(el('p', 'si-keys', 'No radio: \u2190/\u2192 move (Shift = faster), W/S up/crouch, A/D lean (Shift = harder)'));
     mount.appendChild(panel);
 
-    return { panel: panel, status: status, hint: hint, note: noteEl, roles: roles, bar: bar, fill: fill,
+    return { panel: panel, status: status, hint: hint, note: noteEl, devSel: devSel, devSig: null, roles: roles, bar: bar, fill: fill,
       mode: modeEl, padBox: pad, dot: dot, readout: readout, axisCount: -1, mapping: null, lastOpts: 0 };
   }
 
@@ -603,6 +654,31 @@
       }
     }
     sel.disabled = !n;
+  }
+
+  // Keep the Controller list in step with what the browser can see.
+  function updateDevices() {
+    var sig = settings.padId + '|' + padList.map(function (p) { return p.index + ':' + p.id; }).join('|');
+    if (sig === ui.devSig) return;
+    ui.devSig = sig;
+    var sel = ui.devSel;
+    while (sel.firstChild) sel.removeChild(sel.firstChild);
+    var auto = el('option', null, padList.length ? 'Auto: the one you move (' + padList.length + ' seen)' : 'Auto: none seen yet — press a button on it');
+    auto.value = '__auto';
+    sel.appendChild(auto);
+    var found = false;
+    padList.forEach(function (p) {
+      var o = el('option', null, String(p.id || ('Controller ' + p.index)));   // textContent: id is untrusted
+      o.value = String(p.id || '');
+      if (p.id === settings.padId) found = true;
+      sel.appendChild(o);
+    });
+    if (settings.padId && !found) {
+      var gone = el('option', null, 'Not connected: ' + settings.padId);
+      gone.value = settings.padId;
+      sel.appendChild(gone);
+    }
+    sel.value = settings.padId || '__auto';
   }
 
   function updateAxisOptions(pad, t) {
@@ -651,6 +727,7 @@
     var t = now();
     if (pad) { detectStep(pad); settleStep(pad); }
     updateAxisOptions(pad, t);
+    updateDevices();
 
     var status, hint;
     if (blocked && r.source !== 'keyboard') {
@@ -660,13 +737,14 @@
       status = 'Keyboard: arrows move (Shift = faster), W/S up/crouch, A/D lean (Shift = harder).';
       hint = 'Controller access is blocked here. Open the file directly in Chrome, Edge or Firefox to use the TX12.';
     } else if (pad) {
-      status = 'TX12 connected: ' + String(pad.id || 'Gamepad');   // textContent below: id is untrusted
+      status = 'Controller connected: ' + String(pad.id || 'Gamepad');   // textContent below: id is untrusted
+      if (padList.length > 1) status += '  (' + padList.length + ' controllers seen — pick one below if this is the wrong one)';
       if (r.source === 'keyboard') hint = 'A key is held, so the keyboard is steering right now.';
       else if (r.com.y <= -0.9) hint = 'Left stick (throttle) is all the way down = deep crouch. Push it to the middle to stand normally.';
       else hint = 'Right stick: push a little to shuffle, further to walk, all the way to sprint. Left stick: lean and crouch.';
     } else {
-      status = 'No radio found — plug the TX12 in by USB, pick USB Joystick (HID) on the radio, then move a stick';
-      hint = 'Browsers only show a controller after you move a stick or flick a switch on it. Until then the keyboard steers.';
+      status = 'No controller found yet — press a button or move a stick on it';
+      hint = 'Browsers only show a controller after you press or move something on it, and only while this tab is in front. Check it is connected (Bluetooth or USB; the TX12 needs USB Joystick (HID) mode). Until then the keyboard steers.';
     }
     var noteTxt = '';
     if (detect) {
