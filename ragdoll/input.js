@@ -32,11 +32,14 @@
   var calOpen = false;
   // Jump flick on the left stick's up/down: pull down (load), then snap up fast.
   var JUMP_LOAD_Y = -0.45;      // y at or below this "loads" a jump
-  var JUMP_RISE = 0.8;          // must rise at least this much from the lowest point...
+  var JUMP_RISE = 0.6;          // must rise at least this much from the lowest point...
   var JUMP_TOP_Y = -0.15;       // ...to at least this height...
-  var JUMP_WINDOW_MS = 300;     // ...within this long after leaving the bottom
+  var JUMP_WINDOW_MS = 150;     // ...within this long after leaving the bottom (a flick, not standing up)
+  var JUMP_SETTLE_MS = 60;      // after crossing, keep watching this long for the top of the flick
   var JUMP_COOLDOWN_MS = 350;
-  var jg = { loaded: false, minY: 0, lowT: 0, count: 0, power: 0, lastT: -1e9, kbQueued: 0 };          // calibration panel is showing: the game gets neutral input
+  var JUMP_NEUTRAL_EPS = 0.15;  // after a jump the throttle reads as neutral until it moves this far
+  var jg = { state: 'idle', minY: 0, lowT: 0, crossT: 0, peakY: 0, holdUntil: 0, count: 0, power: 0,
+             lastT: -1e9, kbQueued: 0, holdY: null };          // calibration panel is showing: the game gets neutral input
   var blocked = false;          // navigator.getGamepads threw (sandboxed iframe etc.)
   var keys = { left: false, right: false, shift: false, up: false, down: false, leanL: false, leanR: false };
   var smoothers = { move: { value: 0, t: 0, key: '' }, lean: { value: 0, t: 0, key: '' } };
@@ -311,6 +314,14 @@
 
     if (calOpen) { out.move.x = 0; out.com.x = 0; out.com.y = 0; jg.loaded = false; jg.kbQueued = 0; }
     out.jump = jumpStep(clamp(out.com.y, -1, 1));
+    // The throttle has no spring and stays up after a flick: read that as normal stance until it moves again.
+    var tn = now();
+    if (jg.holdUntil && tn < jg.holdUntil) { jg.holdY = out.com.y; out.com.y = 0; }   // flick still settling
+    else if (jg.holdUntil) {
+      if (jg.holdY === null || Math.abs(out.com.y - jg.holdY) > JUMP_NEUTRAL_EPS || (out.source === 'keyboard' && heightHeld())) {
+        jg.holdY = null; jg.holdUntil = 0;
+      } else out.com.y = 0;
+    }
     out.move.x = noNegZero(clamp(out.move.x, -1, 1));
     out.com.x = noNegZero(clamp(out.com.x, -1, 1));
     out.com.y = noNegZero(clamp(out.com.y, -1, 1));
@@ -324,23 +335,31 @@
 
   // ---------- jump gesture ----------
   // Time-based and idempotent, so it is safe however often read() is called.
+  // idle -> loaded (stick at/below LOAD_Y) -> rising (crossed TOP_Y fast enough) -> fire at the top of the flick.
   function jumpStep(y) {
     var t = now();
     if (jg.kbQueued) { fireJump(t, jg.kbQueued); jg.kbQueued = 0; }
-    if (y <= JUMP_LOAD_Y) {
-      if (!jg.loaded || y <= jg.minY) { jg.minY = y; }
-      if (!jg.loaded) jg.loaded = true;
-      if (y <= jg.minY + 0.05) jg.lowT = t;          // last moment the stick was at the bottom
-    } else if (jg.loaded) {
-      var rise = y - jg.minY, dt = t - jg.lowT;
-      if (rise >= JUMP_RISE && y >= JUMP_TOP_Y && dt <= JUMP_WINDOW_MS) {
-        var depth = clamp((-jg.minY - 0.45) / 0.55, 0, 1);     // how deep the crouch was
-        var snap = clamp(1 - (dt - 60) / 240, 0, 1);           // how fast the flick was
-        var top = clamp((y - JUMP_TOP_Y) / (1 - JUMP_TOP_Y), 0, 1); // how far up it went
-        fireJump(t, clamp(0.25 + 0.35 * depth + 0.25 * snap + 0.15 * top, 0.25, 1));
-        jg.loaded = false;
-      } else if (dt > JUMP_WINDOW_MS) {
-        jg.loaded = false;                            // stood up slowly: no jump
+    if (jg.state === 'rising') {
+      if (y > jg.peakY) jg.peakY = y;
+      // Fire once the stick stops climbing, or shortly after crossing, using the highest point reached.
+      // Time-based only: read() can run several times per frame, so "same value as last call" means nothing.
+      if (t - jg.crossT >= JUMP_SETTLE_MS || y < jg.peakY - 0.05) {
+        var depth = clamp((-jg.minY - 0.45) / 0.5, 0, 1);               // -0.95 or lower = full depth
+        var snap = clamp(1 - (jg.riseMs - 80) / 70, 0, 1);              // <= 80 ms = full snap, 150 ms = none
+        var top = clamp((jg.peakY - JUMP_TOP_Y) / (0.85 - JUMP_TOP_Y), 0, 1); // +0.85 or higher = full
+        fireJump(t, clamp(0.3 + 0.7 * (0.45 * depth + 0.35 * snap + 0.2 * top), 0.3, 1));
+        jg.holdUntil = t + 250;                                          // read as neutral until moved
+        jg.state = 'idle';
+      }
+    } else if (y <= JUMP_LOAD_Y) {
+      if (jg.state !== 'loaded' || y <= jg.minY) jg.minY = y;
+      jg.state = 'loaded';
+      if (y <= jg.minY + 0.05) jg.lowT = t;                              // last moment at the bottom
+    } else if (jg.state === 'loaded') {
+      var dt = t - jg.lowT;
+      if (dt > JUMP_WINDOW_MS) jg.state = 'idle';                        // stood up at a normal pace: no jump
+      else if (y >= JUMP_TOP_Y && y - jg.minY >= JUMP_RISE) {
+        jg.state = 'rising'; jg.crossT = t; jg.riseMs = dt; jg.peakY = y;
       }
     }
     var load = y < -0.2 ? clamp((-y - 0.2) / 0.8, 0, 1) : 0;
