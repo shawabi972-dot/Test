@@ -505,6 +505,8 @@
     '.si-cal-box{position:relative;width:130px;height:130px;border-radius:12px;background:#141a20;border:1px solid #3c444e;',
     'background-image:linear-gradient(#3c444e,#3c444e),linear-gradient(#3c444e,#3c444e);background-size:1px 100%,100% 1px;background-position:center;background-repeat:no-repeat}',
     '.si-cal-box b{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#ff5a1f}',
+    '.si-cal-flips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 0}',
+    '.si-cal .si-cal-flips .si-btn[aria-pressed=true]{border-color:#ff5a1f;box-shadow:inset 0 0 0 1px #ff5a1f}',
     '.si-cal-btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}',
     '.si-cal .si-btn{color:#fff;background:#2a3038;border:1px solid #4a535e}',
     '.si-cal .si-cal-go{background:#ff5a1f;border-color:#ff5a1f;font-weight:700;min-width:7em}',
@@ -556,7 +558,7 @@
     inv.id = 'si-' + role + '-invert';
     inv.setAttribute('aria-label', 'Invert ' + label);
     invLabel.appendChild(inv);
-    invLabel.appendChild(document.createTextNode('Invert'));
+    invLabel.appendChild(document.createTextNode(role === 'height' ? 'Flip up/down' : role === 'lean' ? 'Flip left/right' : 'Flip direction'));
     row2.appendChild(invLabel);
 
     container.appendChild(row1); container.appendChild(row2);
@@ -1072,8 +1074,19 @@
         setText(cal.sub, bestR > 0.4 ? 'Seeing it on axis ' + best + '\u2026 keep going, all the way to both ends.' : 'Waiting for movement\u2026');
         if (bestR >= 1.2) {
           if (!cal.foundAt || cal.found !== best) { cal.found = best; cal.foundAt = t; }
-          if (t - cal.foundAt > 700) { cal.phase = 'hold'; cal.holdSince = 0; }
+          if (t - cal.foundAt > 700) { cal.phase = 'tomid'; cal.holdSince = 0; }
         }
+      } else if (cal.phase === 'tomid') {
+        // Ask for the middle first, so a stick resting at one end can't be mistaken for the held direction.
+        hi = cal.found;
+        var lo0 = cal.rec.min[hi], up0 = cal.rec.max[hi], mid0 = (lo0 + up0) / 2, half0 = (up0 - lo0) / 2;
+        var cur0 = axisValue(pad, hi);
+        setText(cal.say, st.stick === 'left' && st.axis === 'y' ? 'Put the LEFT stick in the MIDDLE.' : 'Let the ' + st.stick.toUpperCase() + ' stick go back to the middle.');
+        setText(cal.sub, 'Next you will push it one way so the game learns which way is which.');
+        if (Math.abs(cur0 - mid0) < half0 * 0.35) {
+          if (!cal.holdSince) cal.holdSince = t;
+          if (t - cal.holdSince > 300) { cal.phase = 'hold'; cal.holdSince = 0; }
+        } else cal.holdSince = 0;
       } else if (cal.phase === 'hold') {
         hi = cal.found;
         var lo = cal.rec.min[hi], up = cal.rec.max[hi], mid = (lo + up) / 2, half = (up - lo) / 2;
@@ -1113,7 +1126,7 @@
       }
     } else if (st.key === 'test') {
       setText(cal.say, 'Try it: the bar follows the right stick, the dot follows the left stick (up = up).');
-      setText(cal.sub, 'If something moves the wrong way, press Start over. Save keeps it; Cancel keeps your old settings.');
+      setText(cal.sub, 'Something going the wrong way? Press its Flip button below. Save keeps it; Cancel keeps your old settings.');
       calPreview(pad);
       return;
     }
@@ -1133,6 +1146,21 @@
       var col2 = el('div'); col2.appendChild(el('p', 'si-cal-lab', 'Left stick: centre of mass')); col2.appendChild(box);
       wrap.appendChild(col); wrap.appendChild(col2);
       cal.live.appendChild(wrap);
+      var flips = el('div', 'si-cal-flips');
+      [['move', 'Flip speed direction'], ['height', 'Flip up/down'], ['lean', 'Flip left/right']].forEach(function (f) {
+        var fb = el('button', 'si-btn', f[1]);
+        fb.type = 'button';
+        fb.setAttribute('aria-pressed', cal.draft[f[0]].invert ? 'true' : 'false');
+        var paint = function () {
+          var on = !!cal.draft[f[0]].invert;
+          fb.setAttribute('aria-pressed', on ? 'true' : 'false');
+          fb.textContent = f[1] + (on ? ' \u2713' : '');
+        };
+        paint();
+        fb.addEventListener('click', function () { cal.draft[f[0]].invert = !cal.draft[f[0]].invert; paint(); });
+        flips.appendChild(fb);
+      });
+      cal.live.appendChild(flips);
       cal.prev = { fill: spf, txt: spl, dot: dot };
     }
     var d = cal.draft, mx = 0, lx = 0, hy = 0;
