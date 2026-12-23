@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ragdoll walker</title>
-<meta name="claude:search" content="Ragdoll walker game: a physics ragdoll steered with both RadioMaster TX12 sticks (USB HID gamepad). Right stick sets speed continuously from shuffle to sprint; left stick moves his centre of mass to crouch, stand tall, lean into a run or lean back to brake, and he falls if he leans too far. Flick the left stick down then up to jump (deeper and faster = higher); hold the lean in the air to spin into backflips, front flips and running double flips, then let go at the right moment to land on your feet or bail. Fight mode: flip a switch on the radio to step into a boxing gym with a swinging heavy bag; the right stick throws punches (pull back to load, swing through for a jab or cross, down-and-through for an uppercut, up-and-over for a haymaker, arms alternate), the left stick leans, ducks and shuffles; hits land with hit-stop, force in newtons, combos and optional sound. Keyboard fallback (Space jumps, F fight mode, J K L punches), balance meter, speed gauge and punch HUD">
+<meta name="claude:search" content="Ragdoll walker game: a physics ragdoll steered with both RadioMaster TX12 sticks (USB HID gamepad). Right stick sets speed continuously from shuffle to sprint; left stick moves his centre of mass to crouch, stand tall, lean into a run or lean back to brake, and he falls if he leans too far. Flick the left stick down then up to jump (deeper and faster = higher); hold the lean in the air to spin into backflips, front flips and running double flips, then let go at the right moment to land on your feet or bail. Fight mode: flip a switch on the radio to step into a boxing gym with a swinging heavy bag; the right stick throws punches (pull back to load, swing through for a jab or cross, down-and-through for an uppercut, up-and-over for a haymaker, arms alternate), the left stick leans, ducks and shuffles; hits land with hit-stop, force in newtons, combos and optional sound. Parkour course: he steps up knee-high steps, stops at waist-to-chest walls and climbs them when you push the left stick up, monkey-vaults boxes at a run, jumps to grab high edges, hangs and climbs up or drops, cat-leaps, lands precision jumps on thin walls and pillars and balances there, vaults fences and rolls out of big drops. Keyboard fallback (Space jumps, F fight mode, J K L punches), balance meter, speed gauge and punch HUD">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
@@ -88,7 +88,7 @@
   <button id="sound" type="button" aria-pressed="false" title="Punch sounds in fight mode">Sound: off</button>
 </header>
 
-<div id="stage-wrap"><canvas id="stage" aria-label="Ragdoll figure walking, jumping and flipping on a ground with distance markers, or boxing a heavy bag in a gym, with speed, centre-of-mass, balance and punch readouts"></canvas></div>
+<div id="stage-wrap"><canvas id="stage" aria-label="Ragdoll figure walking, jumping, flipping and doing parkour over an obstacle course of steps, boxes, walls, fences, pillars and ledges, or boxing a heavy bag in a gym, with speed, centre-of-mass, balance, parkour and punch readouts"></canvas></div>
 
 <main>
   <section>
@@ -116,12 +116,24 @@
       <li>Hit the bag hard and it swings. Punch it as it swings away and he steps in after it, then gives the ground back as it comes home; lean into it instead and it bumps you back. Turn on <b>Sound</b> (top right) to hear the thuds.</li>
       <li>No radio? <kbd>F</kbd> fight mode, <kbd>J</kbd> straight, <kbd>K</kbd> uppercut, <kbd>L</kbd> haymaker (<kbd>Shift</kbd> = full power), <kbd>A</kbd> <kbd>D</kbd> lean, <kbd>S</kbd> duck.</li>
     </ol>
+    <h3>Parkour</h3>
+    <ol>
+      <li>The course starts to the right. What he does depends on how high the obstacle is <b>compared with him</b>.</li>
+      <li><b>Up to the knee</b>: just walk or run into it — he steps up onto it, and steps down off it.</li>
+      <li><b>Waist to chest high</b>: walk into it and he stops with his hands on top. Then bring the left stick to the <b>middle</b> and <b>push it up</b> — he climbs up onto it (a mantle).</li>
+      <li><b>Run</b> at a waist-high box and he does a <b>monkey (kong) vault</b> by himself: hands on top, legs through, and he lands still running. A long box: he kongs up onto it and runs on.</li>
+      <li><b>Too high to reach</b>: <b>jump</b> (the down-up flick) next to it and he grabs the edge and hangs, feet on the wall. Jump from a run, a stride or two out, for a <b>cat leap</b>. Hanging: push the left stick <b>up from the middle</b> to climb up, pull it <b>down</b> to let go.</li>
+      <li><b>Thin wall or fence</b>: jump next to it to land <b>on top</b> (lean the left stick to keep your balance; walk or jump to get off). Jump and push the left stick <b>sideways toward it</b> to <b>vault over</b>. Pillars work the same way: jump from one to the next.</li>
+      <li>Walk off a high ledge while moving and he lands in a <b>parkour roll</b>. A wall that is far too high just stops him.</li>
+      <li>No radio? <kbd>W</kbd> from standing = climb, <kbd>S</kbd> = let go, <kbd>Space</kbd> = jump (with <kbd>A</kbd> / <kbd>D</kbd> held = vault over).</li>
+    </ol>
   </section>
 </main>
 
 <script src="input.js"></script>
 <script src="hud.js"></script>
 <script src="arena.js"></script>
+<script src="world.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

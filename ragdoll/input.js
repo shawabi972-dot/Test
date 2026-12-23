@@ -45,7 +45,16 @@
   var JUMP_COOLDOWN_MS = 350;
   var JUMP_NEUTRAL_EPS = 0.15;  // after a jump the throttle reads as neutral until it moves this far
   var jg = { state: 'idle', minY: 0, lowT: 0, crossT: 0, peakY: 0, holdUntil: 0, count: 0, power: 0,
-             lastT: -1e9, kbQueued: 0, holdY: null };
+             lastT: -1e9, kbQueued: 0, holdY: null, side: 0, sideT: -1e9, pushT: [-1e9, -1e9] };
+  // Up from the middle (v5 parkour: climb): the left stick resting in the middle, then pushed up.
+  var UP_MID = 0.3;             // |y| <= this = the middle
+  var UP_REST_MS = 80;          // ...rested there at least this long
+  var UP_Y = 0.6;               // reaching y >= this...
+  var UP_WINDOW_MS = 350;       // ...within this long after leaving the middle
+  var UP_NOT_FLICK_MS = 500;    // and no jump load (y <= JUMP_LOAD_Y) this recently: that is a jump flick, not a climb
+  var ug = { midSince: -1e9, midLast: -1e9, inMid: false, lowT: -1e9, armed: true, count: 0, lastT: -1e9 };
+  // A jump with a sideways push (v5 parkour: vault over): the lean pushed this far, this close around the flick
+  var SIDE_X = 0.5, SIDE_BEFORE_MS = 150, SIDE_AFTER_MS = 350;
   var kbFight = false;          // fight mode wanted from the F key (used when no switch is set or no radio is seen)
   var fightActive = false;      // fight.on from the last read()
   var calFightOn = false;       // fight.on frozen while the calibration panel is open
@@ -412,7 +421,8 @@
       trail: trailStep(tNow, punching, aimX, aimY)
     };
 
-    out.jump = jumpStep(clamp(out.com.y, -1, 1), fightOn);
+    out.jump = jumpStep(clamp(out.com.y, -1, 1), fightOn, clamp(out.com.x, -1, 1));
+    out.up = upStep(clamp(out.com.y, -1, 1), fightOn || calOpen);
     // The throttle has no spring and stays up after a flick: read that as normal stance until it moves again.
     var tn = now();
     if (jg.holdUntil && tn < jg.holdUntil) { jg.holdY = out.com.y; out.com.y = 0; }   // flick still settling
@@ -436,8 +446,12 @@
   // Time-based and idempotent, so it is safe however often read() is called.
   // idle -> loaded (stick at/below LOAD_Y) -> rising (crossed TOP_Y fast enough) -> fire at the top of the flick.
   // In fight mode the same flick is a duck/bob: nothing fires and the detector stays idle.
-  function jumpStep(y, suppress) {
+  function jumpStep(y, suppress, x) {
     var t = now();
+    // the lean pushed sideways: remembered for a jump fired just after, or taken as the last jump's side
+    if (x >= SIDE_X) jg.pushT[1] = t;
+    if (x <= -SIDE_X) jg.pushT[0] = t;
+    if (jg.count && jg.side === 0 && t - jg.lastT <= SIDE_AFTER_MS && Math.abs(x || 0) >= SIDE_X) { jg.side = x > 0 ? 1 : -1; jg.sideT = t; }
     if (suppress) { jg.kbQueued = 0; jg.state = 'idle'; }
     else {
       if (jg.kbQueued) { fireJump(t, jg.kbQueued); jg.kbQueued = 0; }
@@ -466,11 +480,34 @@
       }
     }
     var load = y < -0.2 ? clamp((-y - 0.2) / 0.8, 0, 1) : 0;
-    return { count: jg.count, power: jg.power, load: load, ago: jg.count ? t - jg.lastT : -1 };
+    return { count: jg.count, power: jg.power, load: load, ago: jg.count ? t - jg.lastT : -1,
+             side: jg.side, sideAgo: jg.side ? t - jg.sideT : -1 };
   }
   function fireJump(t, power) {
     if (t - jg.lastT < JUMP_COOLDOWN_MS) return;
     jg.count++; jg.power = power; jg.lastT = t;
+    // a sideways push just before the flick counts for this jump (the latest one, if both)
+    var r = jg.pushT[1], l = jg.pushT[0], recent = Math.max(r, l);
+    if (t - recent <= SIDE_BEFORE_MS) { jg.side = r >= l ? 1 : -1; jg.sideT = t; }
+    else { jg.side = 0; jg.sideT = -1e9; }
+  }
+
+  // ---------- up from the middle (parkour: climb) ----------
+  // Time-based and idempotent like the jump: the left stick rests in the middle, then is pushed up quickly, and it
+  // isn't the end of a jump flick. One count per push; it re-arms once the stick drops back below UP_Y - 0.15.
+  function upStep(y, suppress) {
+    var t = now();
+    if (y <= JUMP_LOAD_Y) ug.lowT = t;
+    if (Math.abs(y) <= UP_MID) {
+      if (!ug.inMid) { ug.inMid = true; ug.midSince = t; }
+      ug.midLast = t;
+    } else ug.inMid = false;
+    if (y < UP_Y - 0.15) ug.armed = true;
+    if (!suppress && ug.armed && y >= UP_Y && t - ug.midLast <= UP_WINDOW_MS &&
+        ug.midLast - ug.midSince >= UP_REST_MS && t - ug.lowT > UP_NOT_FLICK_MS) {
+      ug.count++; ug.lastT = t; ug.armed = false;
+    } else if (y >= UP_Y) ug.armed = false;   // got up some other way (slowly, or out of a flick): wait for the next one
+    return { count: ug.count, ago: ug.count ? t - ug.lastT : -1 };
   }
 
   // ---------- punch gesture (right stick, fight mode) ----------

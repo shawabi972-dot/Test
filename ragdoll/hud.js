@@ -1,4 +1,4 @@
-// Ragdoll walker HUD (v2 walk + v3 jump + v4 fight): pure canvas drawing, called by game.js every frame (see CONTRACT.md).
+// Ragdoll walker HUD (v2 walk + v3 jump + v4 fight + v5 parkour): pure canvas drawing, called by game.js every frame (see CONTRACT.md).
 // Hud.draw(ctx, w, h, input, state) draws in CSS pixels; ctx is already scaled for devicePixelRatio.
 // Never throws, never touches the DOM, tolerates missing / partial / garbage input and state.
 (function () {
@@ -167,7 +167,7 @@
   }
 
   // ---------- status word (top-left) ----------
-  function drawStatus(ctx, w, h, d, L) {
+  function drawStatus(ctx, w, h, d, L, extra, hintSub) {
     let label, sub, color = '#ffffff';
     if (d.phase === 'fallen') {
       label = 'Whoops!'; color = ACCENT;
@@ -203,12 +203,15 @@
       if (rel > 0) sub += ' · leaning in';
       else if (rel < 0) sub += ' · leaning back';
     }
+    // v5: where he stands, when it is not the floor (longest that fits wins)
+    if (extra && typeof sub === 'string' && d.phase === 'up' && !d.airborne) sub = [`${sub} · ${extra}`, sub];
+    if (hintSub && d.phase === 'up' && !d.airborne) return drawTitleBlock(ctx, w, L, label, color, hintSub, 0.36, PK_BLUE);
     return drawTitleBlock(ctx, w, L, label, color, sub, 0.36);
   }
 
   // Big status word + sub-line on a subtle dark backing pill (readable over clouds, sun, gym walls).
   // sub may be a string or a list of candidates, longest first (the first that fits is used).
-  function drawTitleBlock(ctx, w, L, label, color, sub, pillAlpha) {
+  function drawTitleBlock(ctx, w, L, label, color, sub, pillAlpha, subColor) {
     const big = clamp(w * 0.075, 24, 52);
     const small = clamp(big * 0.36, 12, 18);
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
@@ -225,7 +228,7 @@
     ctx.font = `800 ${big}px ${FONT}`;
     shadowText(ctx, label, L.pad, L.pad, color, 'rgba(10,30,50,0.35)');
     ctx.font = `600 ${small}px ${FONT}`;
-    shadowText(ctx, sub, L.pad + 1, L.pad + big * 1.05, '#ffffff', 'rgba(5,15,25,0.7)');
+    shadowText(ctx, sub, L.pad + 1, L.pad + big * 1.05, subColor || '#ffffff', 'rgba(5,15,25,0.7)');
     return { x: bx, y: by, w: bw, h: bh, titleW: lw, big };
   }
 
@@ -336,6 +339,7 @@
       ctx.fillText(statText, x + 2, y + 5 + big * 1.1);
     }
     ctx.globalAlpha = 1;
+    return y + bh;
   }
 
   // ---------- centre-of-mass / body pad + vertical meter (bottom-left) ----------
@@ -1059,6 +1063,261 @@
     drawPunchCard(ctx, w, L, F, sb.y + sb.h + 8, t);
   }
 
+  // ======================= v5: parkour =======================
+  // Walk mode only (never in fight mode). Everything reads state.parkour defensively (missing / partial is fine):
+  // - the status word shows the move in progress ("Hanging", "Kong vault!") instead of "Standing";
+  // - a small HINT pill under the status block from parkour.near / parkour.move ("push left stick up to climb");
+  // - a MOVE CARD ("KONG VAULT", "CLIMB UP", ...) for ~1.2 s whenever parkour.last changes (content key, not identity),
+  //   stacked under the jump landing card.
+  const PK_BLUE = '#7fd3ff', PK_GOLD = '#ffd84a', PK_GREEN = '#5fe39a', PK_ORANGE = '#ff9b73', PK_PALE = '#d6e6f2';
+  const PK_MOVES = {
+    stepUp: { card: 'STEP UP', col: PK_PALE },
+    stepDown: { card: 'STEP DOWN', col: PK_PALE },
+    mantle: { card: 'MANTLE', title: 'Mantling', col: PK_BLUE, end: 'on', what: 'hands on top, push up' },
+    kong: { card: 'KONG VAULT', title: 'Kong vault!', col: PK_GOLD, end: 'over', what: 'hands on, legs through' },
+    grab: { card: 'GRAB', title: 'Grab!', col: PK_BLUE, what: 'caught the edge' },
+    hang: { card: 'HANG', title: 'Hanging', col: PK_BLUE, what: 'feet on the wall' },
+    climbUp: { card: 'CLIMB UP', title: 'Climbing up', col: PK_BLUE, end: 'on', what: 'pull up, step on top' },
+    drop: { card: 'DROP', title: 'Dropping', col: PK_ORANGE, end: 'drop', what: 'let go' },
+    catLeap: { card: 'CAT LEAP', title: 'Cat leap!', col: PK_GOLD, what: 'flying to the wall' },
+    precision: { card: 'PRECISION', title: 'Precision', col: PK_GREEN, end: 'on', what: 'stick the landing' },
+    balance: { card: 'BALANCE', title: 'Balancing', col: PK_GREEN, what: 'on the narrow top' },
+    vaultOver: { card: 'VAULT', title: 'Vaulting', col: PK_GOLD, end: 'over', what: 'over the top' },
+    roll: { card: 'ROLL', title: 'Rolling', col: PK_ORANGE, end: 'drop', what: 'over the shoulder' },
+    wallRun: { card: 'WALL RUN', title: 'Wall run!', col: PK_GOLD, what: 'up the wall' },
+  };
+  // any other (researched) move: "speedVault" -> card "SPEED VAULT", title "Speed vault"
+  function pkInfo(move) {
+    const k = PK_MOVES[move];
+    if (k) return k;
+    const words = String(move).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase();
+    if (!words) return null;
+    return { card: words.toUpperCase().slice(0, 24), title: (words[0].toUpperCase() + words.slice(1)).slice(0, 24), col: PK_BLUE };
+  }
+  const PX_PER_M = 97;
+  const metres = px => `${(Math.max(0, px) / PX_PER_M).toFixed(1)} m`;
+
+  function readParkour(state) {
+    const S = obj(state);
+    if (!S.parkour || typeof S.parkour !== 'object') return null;
+    const P = S.parkour, N = P.near && typeof P.near === 'object' ? P.near : null, LA = P.last && typeof P.last === 'object' ? P.last : null;
+    const str = v => (typeof v === 'string' && v ? v : null);
+    return {
+      move: str(P.move), phase: str(P.phase), t: num(P.t, NaN), ground: num(P.ground, NaN),
+      on: P.on === undefined ? null : P.on,
+      near: N ? { id: N.id === undefined ? null : N.id, kind: str(N.kind), rise: num(N.rise, NaN), dist: num(N.dist, NaN), can: str(N.can) } : null,
+      last: LA && str(LA.move) ? { move: LA.move, t: num(LA.t, NaN), ok: LA.ok !== false } : null,
+      count: Math.trunc(num(P.count, -1)),
+    };
+  }
+  // the obstacle an id refers to (window.World is optional)
+  function pkObstacle(id) {
+    if (id === null || id === undefined) return null;
+    try {
+      const W = window.World, list = W && W.OBSTACLES;
+      if (!list || typeof list.length !== 'number') return null;
+      if (typeof id === 'number' && list[id] && list[id].id === id) return list[id];
+      for (let i = 0; i < list.length; i++) if (list[i] && (list[i].id === id || list[i].name === id)) return list[i];
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+  const pkName = o => (o && typeof o.name === 'string' && o.name ? o.name : null);
+
+  const PKT = { key: null, at: -1, card: null, hiGround: 0, hiAt: -1, lastNear: null };
+  function trackParkour(K, d, t) {
+    // remember what he dealt with: the last obstacle he was near, the highest surface of the last ~2 s
+    if (K.near && K.near.id !== null) PKT.lastNear = K.near;
+    const g = isFinite(K.ground) ? K.ground : 0;
+    if (g >= PKT.hiGround || t - PKT.hiAt > 2000) { PKT.hiGround = g; PKT.hiAt = t; }
+    const l = K.last;
+    const key = l ? [K.count, l.move, l.t, l.ok].join('|') : null;
+    if (key === PKT.key) return;
+    PKT.key = key;
+    const info = l ? pkInfo(l.move) : null;
+    if (!info) { PKT.at = -1; PKT.card = null; return; }
+    // the card's sub-line: onto what, over what, from how high
+    let sub = null;
+    if (!l.ok) sub = "didn't make it";
+    else if (info.end === 'on') {
+      const o = pkObstacle(K.on);
+      if (pkName(o)) sub = `onto the ${pkName(o)} · ${metres(o.top)}`;
+      else if (g > 2) sub = `${metres(g)} up`;
+    } else if (info.end === 'over') {
+      const o = pkObstacle(PKT.lastNear && PKT.lastNear.id);
+      if (pkName(o)) sub = `over the ${pkName(o)}`;
+    } else if (info.end === 'drop') {
+      const h = PKT.hiGround - g;
+      if (h > 20) sub = `from ${metres(h)}`;
+    }
+    PKT.at = t; PKT.card = { word: info.card, col: l.ok ? info.col : 'rgba(255,255,255,0.6)', sub, ok: l.ok };
+  }
+
+  // the status word while a move is in progress (stepping keeps the walk words)
+  function drawParkourStatus(ctx, w, h, d, K, L, hintSub) {
+    if (!K.move || d.phase !== 'up') return null;
+    const info = pkInfo(K.move);
+    if (!info || !info.title) return null;
+    const o = pkObstacle(K.on), n = pkName(o);
+    let sub;
+    if (n) sub = [`on the ${n} · ${metres(o.top)}`, `on the ${n}`, metres(o.top)];
+    else if (info.what) sub = info.what;
+    else if (K.near && isFinite(K.near.rise) && K.near.rise > 2) sub = [`${metres(K.near.rise)} high`, ''];
+    else sub = 'parkour';
+    if (hintSub) return drawTitleBlock(ctx, w, L, info.title, info.col, hintSub, 0.36, PK_BLUE);
+    return drawTitleBlock(ctx, w, L, info.title, info.col, sub, 0.36);
+  }
+
+  // what he stands on (for the walk status sub-line), when it is not the floor
+  function standingOn(K) {
+    if (K.move || !(K.ground > 2)) return null;
+    const o = pkObstacle(K.on), n = pkName(o);
+    return n ? `on the ${n} · ${metres(K.ground)}` : `${metres(K.ground)} up`;
+  }
+
+  // The hint for right now, or null. text = candidates, longest first; icon = the stick move it asks for.
+  function parkourHint(K, d, input) {
+    if (d.phase !== 'up') return null;
+    const kb = obj(input).source === 'keyboard';
+    const mv = K.move;
+    if (mv === 'hang' || K.phase === 'hang') {
+      return { icon: 'updown', text: kb ? ['W = climb up · S = let go', 'W climb · S drop']
+        : ['left stick up = climb · down = let go', 'up = climb · down = let go', 'up climb · down drop'] };
+    }
+    if (mv === 'balance') {
+      return { icon: 'lean', text: kb ? ['A / D to balance · walk or Space to get off', 'A / D to balance']
+        : ['lean the left stick to balance · walk or jump off', 'lean to balance · walk or jump off', 'lean to balance'] };
+    }
+    if (mv || d.airborne) return null;                                   // busy
+    const n = K.near;
+    if (!n) return null;
+    let can = n.can;
+    if (!can && isFinite(n.rise)) {
+      // no verdict from the game: decide from the height bands
+      can = n.rise < 18 ? null : n.rise <= 52 ? 'step' : n.rise <= 155 ? (n.kind === 'thin' ? 'precision' : 'mantle')
+        : n.rise <= 290 ? 'jumpGrab' : 'none';
+    }
+    const fade = isFinite(n.dist) ? clamp(1.35 - n.dist / 220, 0.55, 1) : 1;
+    const thin = n.kind === 'thin';
+    const kongable = isFinite(n.rise) && n.rise >= 60 && n.rise <= 115;
+    let r = null;
+    if (can === 'mantle') {
+      const up = kb ? 'press W to climb' : 'push left stick up to climb';
+      r = { icon: 'up', text: kongable ? [`${up} · run at it = monkey vault`, up, kb ? 'W = climb' : 'stick up = climb'] : [up, kb ? 'W = climb' : 'stick up = climb'] };
+      if (thin) r.text.unshift(kb ? 'Space = onto it · Space + A/D = over · W = climb' : 'jump = onto the wall · jump + sideways = over');
+    } else if (can === 'kong') r = { icon: 'run', text: ['keep running = monkey vault', 'run = monkey vault', 'run = kong'] };
+    else if (can === 'jumpGrab') r = { icon: 'jump', text: kb ? ['Space to jump and grab the edge', 'Space = grab the edge'] : ['jump to grab the edge', 'jump = grab'] };
+    else if (can === 'precision' || can === 'vault') {
+      r = { icon: 'jump', text: kb ? ['Space = onto the wall · Space + A/D = over', 'Space = onto it · +A/D = over', 'Space · Space+A/D']
+        : ['jump = onto the wall · jump + sideways = over', 'jump = onto it · + sideways = over', 'jump = on top · + side = over', 'jump · jump + sideways'] };
+    } else if (can === 'none' && isFinite(n.rise) && n.rise > 155) r = { icon: 'stop', text: ['too high to climb', 'too high'] };
+    if (r) r.alpha = fade;
+    return r;
+  }
+
+  // narrow / short stages: the hint replaces the status sub-line (longest that fits in ~55 % of the width)
+  function hintSubLine(ctx, w, L, hint) {
+    const big = clamp(w * 0.075, 24, 52), small = clamp(big * 0.36, 12, 18);
+    ctx.font = `600 ${small}px ${FONT}`;
+    return fit(ctx, hint.text, Math.max(120, w * 0.55 - L.pad));
+  }
+
+  // a tiny left-stick gate showing the motion the hint asks for
+  function drawHintIcon(ctx, kind, cx, cy, R) {
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = PK_BLUE; ctx.fillStyle = PK_BLUE; ctx.lineWidth = Math.max(1.6, R * 0.22);
+    const a = R * 0.62;
+    const chev = (x, y, dx, dy) => {                 // chevron pointing along (dx, dy)
+      ctx.beginPath(); ctx.moveTo(x - dy * a * 0.45 - dx * a * 0.35, y + dx * a * 0.45 - dy * a * 0.35);
+      ctx.lineTo(x + dx * a * 0.25, y + dy * a * 0.25);
+      ctx.lineTo(x + dy * a * 0.45 - dx * a * 0.35, y - dx * a * 0.45 - dy * a * 0.35); ctx.stroke();
+    };
+    if (kind === 'up') { chev(cx, cy - a * 0.35, 0, -1); ctx.beginPath(); ctx.arc(cx, cy + a * 0.35, R * 0.18, 0, TAU); ctx.fill(); }
+    else if (kind === 'updown') { chev(cx, cy - a * 0.45, 0, -1); chev(cx, cy + a * 0.45, 0, 1); }
+    else if (kind === 'jump') {
+      // down, then flick up
+      ctx.beginPath(); ctx.moveTo(cx - a * 0.55, cy - a * 0.1); ctx.lineTo(cx - a * 0.1, cy + a * 0.6); ctx.lineTo(cx + a * 0.45, cy - a * 0.55); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx + a * 0.45, cy - a * 0.55); ctx.lineTo(cx + a * 0.05, cy - a * 0.45); ctx.moveTo(cx + a * 0.45, cy - a * 0.55); ctx.lineTo(cx + a * 0.5, cy - a * 0.15); ctx.stroke();
+    } else if (kind === 'run') { chev(cx - a * 0.3, cy, 1, 0); chev(cx + a * 0.25, cy, 1, 0); }
+    else if (kind === 'lean') { chev(cx - a * 0.45, cy, -1, 0); chev(cx + a * 0.45, cy, 1, 0); }
+    else { ctx.strokeStyle = PK_ORANGE; ctx.beginPath(); ctx.moveTo(cx - a * 0.5, cy); ctx.lineTo(cx + a * 0.5, cy); ctx.stroke(); }
+    ctx.restore();
+  }
+
+  // the hint pill (left-aligned under the status block); returns its rect
+  // He stands at 40..60 % of the width (the camera leads him a little), so the pill ends at 40 %.
+  function drawHint(ctx, w, L, y, hint) {
+    const fs = Math.round(clamp(w * 0.03, 12, 15));
+    const R = Math.round(fs * 0.62);
+    ctx.font = `700 ${fs}px ${FONT}`;
+    const x = L.pad - 8, padL = 8, gap = 7;
+    const maxText = w * 0.4 - x - padL - 2 * R - gap - 12;
+    const text = fit(ctx, hint.text, maxText);
+    if (ctx.measureText(text).width > maxText) return null;
+    const tw = ctx.measureText(text).width;
+    const bh = Math.max(fs + 12, 2 * R + 8), bw = padL + 2 * R + gap + tw + 12;
+    ctx.save();
+    ctx.globalAlpha = clamp(num(hint.alpha, 1), 0, 1);
+    ctx.fillStyle = 'rgba(16,24,32,0.78)';
+    rr(ctx, x, y, bw, bh, bh / 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(127,211,255,0.35)'; ctx.lineWidth = 1;
+    rr(ctx, x + 0.5, y + 0.5, bw - 1, bh - 1, bh / 2); ctx.stroke();
+    drawHintIcon(ctx, hint.icon, x + padL + R, y + bh / 2, R);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(text, x + padL + 2 * R + gap, y + bh / 2 + 1, maxText);
+    ctx.restore();
+    return { x, y, w: bw, h: bh };
+  }
+
+  // The move card (like the landing card: big name, a coloured bar, one sub-line), in the top-right corner: free sky
+  // at every width, clear of the status / hint / landing card stack on the left and of him in the middle. Below the
+  // "no controller" line game.js prints there. Pops in, fades out.
+  const PK_CARD_MS = 1200, PK_CARD_FADE = 350;
+  function drawMoveCard(ctx, w, L, sb, input, t) {
+    const c = PKT.card;
+    if (!c || PKT.at < 0) return;
+    const age = t - PKT.at;
+    if (age < 0 || age > PK_CARD_MS) return;
+    let alpha = 1;
+    if (age > PK_CARD_MS - PK_CARD_FADE && !reduceMotion) alpha = (PK_CARD_MS - age) / PK_CARD_FADE;
+    const big = clamp(w * 0.045, 18, 32), small = clamp(big * 0.5, 12, 16);
+    const maxW = Math.max(110, w * 0.4 - L.pad - 16);
+    ctx.save();
+    ctx.globalAlpha = clamp(alpha, 0, 1);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.font = `800 ${big}px ${FONT}`;
+    const ww = Math.min(ctx.measureText(c.word).width, maxW);
+    ctx.font = `600 ${small}px ${FONT}`;
+    const sub = c.sub ? fit(ctx, [c.sub, c.sub.split(' · ')[0]], maxW) : '';
+    const sw = sub ? Math.min(ctx.measureText(sub).width, maxW) : 0;
+    const bw = Math.max(ww, sw) + 18;
+    const bh = big * 1.1 + (sub ? small * 1.3 : 0) + 10;
+    const x = w - L.pad + 8 - bw + 10;               // text x (the card spans x - 10 .. w - pad + 8)
+    let y = L.pad - 6;
+    if (obj(input).connected !== true) y += Math.round(clamp(w * 0.03, 12, 15)) + 12;
+    if (x - 10 < sb.x + sb.w + 10) y = Math.max(y, sb.y + sb.h + 8);
+    // a quick pop as it appears (anchored at its right edge)
+    if (!reduceMotion && age < 160) {
+      const s = 1 + 0.12 * (1 - age / 160), ax = w - L.pad + 8;
+      ctx.translate(ax, y + bh / 2); ctx.scale(s, s); ctx.translate(-ax, -(y + bh / 2));
+    }
+    ctx.fillStyle = 'rgba(16,24,32,0.8)';
+    rr(ctx, x - 10, y, bw, bh, 12); ctx.fill();
+    ctx.fillStyle = c.col;
+    rr(ctx, x - 10, y + 8, 4, bh - 16, 2); ctx.fill();
+    ctx.font = `800 ${big}px ${FONT}`;
+    ctx.fillText(c.word, x + 2, y + 5, maxW);
+    if (sub) {
+      ctx.font = `600 ${small}px ${FONT}`;
+      ctx.fillStyle = c.ok ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.6)';
+      ctx.fillText(sub, x + 2, y + 5 + big * 1.1, maxW);
+    }
+    ctx.restore();
+  }
+
   // ---------- layout ----------
   function layout(w, h) {
     const pad = w < 480 ? 10 : 18;
@@ -1094,13 +1353,27 @@
         drawFightHud(ctx, w, h, d, F, L, t);
       } else {
         trackLanding(d, t);
-        const sb = drawStatus(ctx, w, h, d, L);
+        const K = readParkour(state);                       // v5 parkour (null until game.js provides it)
+        if (K) trackParkour(K, d, t);
+        const hint = K ? parkourHint(K, d, input) : null;
+        // roomy: the hint is its own pill under the status; else it becomes the status sub-line
+        const roomy = w >= 560 && h >= 330;
+        const hintSub = hint && !roomy ? hintSubLine(ctx, w, L, hint) : null;
+        const sb = (K && drawParkourStatus(ctx, w, h, d, K, L, hintSub))
+          || drawStatus(ctx, w, h, d, L, K ? standingOn(K) : null, hintSub);
         if (w >= 200 && h >= 150) {
           const p = drawComPanel(ctx, w, h, d, L, t);
           drawGauge(ctx, w, h, d, L, p.x + p.w);
           drawJumpCharge(ctx, w, h, d, L, p, t);
         }
-        drawLandingCallout(ctx, w, h, L, sb, t);
+        // the parkour hint pill under the status block (the landing card moves below it); the move card top-right
+        let top = sb;
+        if (hint && roomy) {
+          const hb = drawHint(ctx, w, L, sb.y + sb.h + 6, hint);
+          if (hb) top = { x: sb.x, y: sb.y, w: sb.w, h: hb.y + hb.h - sb.y };
+        }
+        drawLandingCallout(ctx, w, h, L, top, t);
+        if (K) drawMoveCard(ctx, w, L, sb, input, t);
       }
     } catch (e) {
       // never break the game loop

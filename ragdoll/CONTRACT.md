@@ -184,3 +184,156 @@ fight: {
   hitBy: { t, speed } | null      // the swinging bag bumped him
 } | null (null in walk mode)
 Mode switches happen when he is on his feet (not airborne / fallen); a jump or fall finishes first.
+
+## v5: Parkour (added on top of v2 + v3 + v4; everything above still holds)
+
+### The idea (user's words, condensed)
+Climbing and parkour in walk mode, decided by how high the obstacle is compared with HIS body:
+- Up to knee height: walking into it, he simply STEPS UP onto it (and steps down off it).
+- Above the knee / around the waist and higher: to climb onto or over it you do NOT use the jump flick. From the
+  middle, push the LEFT stick UP and he CLIMBS up onto the top (mantle) and stands there.
+- Higher than he can reach standing: walk or run up and JUMP (the v3 down-up flick) and he raises his hands and
+  GRABS the top edge (hangs). Then from the middle push UP again: he climbs up and stands on top.
+- A THIN wall: he can stand on it or go over it. Down-up (jump) next to it = he lands and STANDS ON TOP of the wall.
+  Down-up-then-sideways (toward the wall) = he JUMPS OVER it (fence vault).
+- Running at an obstacle about waist height (a little above or at the waist): a MONKEY (kong) VAULT: dives forward,
+  both hands plant on the top, the legs come up from behind and tuck through between the arms, he pushes off with
+  the hands and lands on the far side, still running.
+- More real parkour techniques where they fit (researched): e.g. climb-up from a hang, drop from a hang, cat leap,
+  precision landing with balance, parkour roll after a big drop, tic-tac / wall-run up to a higher ledge, speed vault.
+  "Very cool and realistic."
+
+### His body (standing, heights above the surface under his feet, px; 1 m ~ 97 px)
+knee ~45 | hips/waist ~80 (STAND_H 83 = pelvis) | chest ~115 | shoulders (NECK) ~138 | top of head ~170 |
+hands straight up ~195 | hands up at the top of a full-power jump ~290 (v3 H_MAX = 95 px hip rise).
+
+### Height bands (rise = obstacle top above the surface he stands on)
+- rise < 18:           curb: the gait walks onto / off it (foot lifts a little), no move.
+- 18..52 (<= knee+):   STEP UP / STEP DOWN, automatic while walking or running into it (no input).
+- 52..155:             walking into it he stops at it (hands come up onto it). LEFT stick UP from the middle
+                       (StickInput.read().up, below) = MANTLE: hands on top, push up, knee onto the top, stand up.
+                       Lower ones (<= ~100) are quick (hands + knee), higher ones a full chest-over mantle.
+  * running (|velX| >= ~0.6 VMAX) at one with rise 60..115: KONG (monkey) VAULT, automatic. Shallow enough to clear
+    (depth <= ~140): over it, landing running on the far side. Deeper: kong up onto it and keep running on top.
+- 155..290:            out of reach standing: JUMP (flick) at / near it; if his hands get within ~25 px of the top edge
+                       he GRABS it and HANGS (feet against the wall = cat hang). From the hang: LEFT stick UP from the
+                       middle = CLIMB UP onto the top; stick DOWN (y <= -0.5) = let go, DROP. A running jump at it from
+                       ~1-2 body lengths away = CAT LEAP (flies to the wall, hands on the top, feet land on the wall).
+                       Optional: running at it + jump at the wall = TIC-TAC / WALL RUN (one or two steps up the wall)
+                       to reach ledges up to ~330.
+- > 290 (or > 330):    out of reach: he stops at it.
+THIN walls (kind 'thin': depth <= 24, rise 70..150):
+- JUMP flick within ~130 px of it = PRECISION onto the top: lands with both feet on the narrow top, arms out,
+  balance wobble, can stand there (left stick lean tips him; too far = he steps / drops off that side).
+  From on top: walking (right stick) steps off forward / back and drops; a jump flick jumps off.
+- JUMP flick + SIDEWAYS (read().jump.side toward the wall, below) = VAULT OVER (clears it, lands on the far side).
+  A sideways push that means "vault over" must not start a v3 air flip.
+- Running at it with rise <= 115 = kong vault (as for boxes). Stick UP from the middle at it = mantle onto it.
+General:
+- Walking off any edge: he drops (v3 air state) and lands with the v3 landing rules on whatever is below.
+  A drop of more than ~170 px while moving = PARKOUR ROLL (forward roll over the shoulder) instead of a hard landing.
+- v3 jumps (power, flips, landing grades) still work everywhere and land on obstacle tops too.
+- Fight mode only engages on the floor (surface height 0) and not during a parkour move; otherwise it waits.
+- Obstacles are solid: no part of him passes through one (the body, arms and legs collide with them).
+
+### Files and owners (v5)
+- world.js   : NEW. The obstacle course, geometry queries, collision, drawing                (world agent)
+- hud.js     : parkour move card + context hints (only the parkour parts)                  (world agent)
+- game.js, index.html, tests/run.js : terrain (collisions, gait on uneven ground, edges, landings), the parkour
+               moves and their triggers, state().parkour, How-to-play, P-checks             (parkour engine agent)
+- motion design : research + keyframes for the moves, delivered as data + notes in the scratchpad
+               (/tmp/claude-0/s/750860698131/scratchpad/parkour/) for the engine agent to port  (motion agent)
+- input.js   : read().up and read().jump.side (below)                                       (lead)
+index.html script order: input.js, hud.js, arena.js, world.js, game.js.
+Only append notes to CONTRACT.md under a "### v5 notes (<role>)" heading of your own.
+
+### world.js: window.World
+Coordinates as in v4: world x px right, world y px DOWN, the floor at y = 0. An obstacle is an axis-aligned block
+standing on the floor: { id, x0, x1, top, kind, name } with x0 < x1 (world x), top = its height in px ABOVE the floor
+(positive), so its top surface is at world y = -top. kind: 'step' (low block), 'box', 'wall' (thick), 'thin'
+(thin wall / fence, depth <= 24), 'ledge' (a high wall with a platform behind its edge).
+World.OBSTACLES                 // frozen array sorted by x0 (the course; see below)
+World.groundAt(x, halfW = 0)    // height (px, positive up) of the highest surface under [x - halfW, x + halfW]; 0 = floor
+World.obstacleAt(x)             // the obstacle whose [x0, x1] contains x, or null
+World.ahead(x, dir, range, fromH = groundAt(x))
+    // the nearest obstacle whose near face lies ahead of x in direction dir (+1 / -1) within range px, skipping ones
+    // whose top is not above fromH + 2: null | { o, faceX (x of its near face), dist (|faceX - x|), top,
+    //   rise (top - fromH), depth (x1 - x0), farX (x of its far face) }
+World.collide(x, y, r)          // push a circle (centre x, y world, radius r) out of the obstacles and the floor by the
+    // smallest move: { x, y, nx, ny, depth, hit: bool, onTop: bool (resting on a top surface or the floor),
+    //   obstacle: the obstacle or null (null = floor) }. Corners round off (the push-out normal is continuous).
+World.draw(ctx, view)           // all obstacles, drawn after the ground and BEFORE the figure (view as in v4)
+World.drawFront(ctx, view)      // optional: anything that must cover him (may be a no-op)
+The course: obstacles start ~350 px right of the spawn (x = 0; keep x in [-200, 250] clear) and cover every band
+above in a sensible order (a tutorial run): curb, knee step, waist box for a kong, chest wall to mantle, thin wall
+(precision / vault over), a high wall with a platform to jump-grab and climb, a drop back down (roll), a long waist
+box (kong up onto it), a fence, a too-high wall ... spaced so he can run up to each one (>= ~350 px of run-up).
+It repeats (or continues) further right; to the left of the spawn keep a few easy ones.
+
+### input.js additions (read())
+up = { count, ago }        // LEFT stick height pushed UP from the middle: having rested at |y| <= 0.3 for >= 80 ms it
+                           // reaches y >= 0.6 within 350 ms, and it is NOT the end of a jump flick (no y <= -0.45 in the
+                           // 500 ms before). +1 per push; ago = ms since the last one (-1 if none). Keyboard: W from neutral.
+jump.side: -1 | 0 | 1      // for the LAST jump gesture: the left stick X (lean) pushed |x| >= 0.5 from 150 ms before the
+jump.sideAgo: ms | -1      // jump fired until 350 ms after it (the first push wins); 0 / -1 while none (yet).
+
+### game.js additions to __game.state()
+parkour: {
+  move: null | 'stepUp' | 'stepDown' | 'mantle' | 'kong' | 'grab' | 'hang' | 'climbUp' | 'drop' | 'catLeap'
+        | 'precision' | 'balance' | 'vaultOver' | 'roll' | 'wallRun' | (other researched moves, camelCase),
+  phase: string | null, t: s in the move,
+  ground: px, height of the surface under his feet (positive up; 0 = floor),
+  on: obstacle id he stands or hangs on, or null,
+  near: null | { id, kind, rise, dist, can: 'step' | 'mantle' | 'kong' | 'jumpGrab' | 'precision' | 'vault' | 'none' },
+  last: null | { move, t, ok },   // the last finished move (for the HUD card)
+  count: int                      // parkour moves finished so far
+}
+hipY stays "hip height above the floor" (world); parkour.ground gives the surface under him.
+__game.teleport(x)  // tests: put him standing at world x on whatever surface is there (velocity 0, walk mode)
+
+### hud.js additions
+- A MOVE CARD when parkour.last changes (like the landing card): the move's name ("KONG VAULT", "CLIMB UP", ...).
+- A context HINT for parkour.near / the current move, e.g. "push left stick up to climb", "jump to grab the edge",
+  "jump = onto the wall · jump + sideways = over", "run at it = monkey vault", hanging: "up = climb · down = let go".
+  Small, out of the way, fits at w = 360, nothing in fight mode.
+
+### Tests (tests/run.js, P-checks, fake TX12 like the rest)
+P1 walks into a knee-high step and steps up onto it (ground > 0 after) and off it again.
+P2 stops at a chest-high wall; up-from-middle = mantle, ends standing on top.
+P3 jump at a high wall = grab + hang; up = climb up onto the top; P4 from a hang, down = drop to the floor.
+P5 thin wall: flick = standing on its top; P6 thin wall: flick + sideways = lands on the far side.
+P7 running at the waist box = kong vault, lands on the far side still on his feet.
+P8 walking off a platform edge drops and lands (roll from the high one); P9 nothing passes through an obstacle.
+All earlier checks still pass.
+
+### v5 notes (world)
+- World.collide(x, y, r, prevX, prevY): returns a NEW object per call. Extra optional prevX, prevY = the point's position at
+  the start of the step (Verlet old position): with them a fast point never tunnels through the thin walls (its centre goes
+  back onto the face its path entered through; a prev more than 100 px away is ignored). hit is strict (depth > 0). onTop: pushed up by a top or the floor (normal
+  within 60 deg of up); obstacle = the support when onTop (null = floor), else the block that pushed most. Extra field
+  wall = the block that pushed it sideways, or null. Top corners rounded 2 px beyond r. No allocation:
+  World.collideInto(out, x, y, r, prevX, prevY).
+- Extras: World.find(name), World.BANDS, World.classify(rise). Obstacles also carry look (drawing style only).
+- Course names (tests may use World.find): west box, west step, west curb, curb, knee step, kong box, chest wall,
+  thin wall, high ledge, long box, fence, stair 1, stair 2, gap box, stair 3, crate, tall wall, roof, fence 2, fence 3,
+  high kong box, tall mantle, pillar 1-3, high thin wall, big ledge, pyramid 1-5, end wall (too high, the end).
+
+### v5 notes (engine)
+- Moves are the motion design's keyframes (its pkpose.js plan/sample, ported verbatim into game.js as PkPose), started
+  from his live pose and speed in the obstacle's frame and driven like the fight keys: hips held on the path by strong
+  springs, limbs following, planted hands / feet held, World.collideInto (with prev positions) keeping every point out.
+- state().parkour.move names: stepUp, stepDown (the gait itself, rise 18..52), mantle (both heights; phases set, dip,
+  pull or pop, press, foot, drive, swing, stand), kong, kongUp (extra: a box deeper than 140, lands on top running),
+  grab (the jump to an edge, or an edge caught in any flight), hang (hold; phase 'hang'), climbUp, drop, catLeap,
+  precision, balance (hold on a narrow top), vaultOver, roll, wallRun (walls 255..330, running). Standing braced at a
+  52..155 wall with his hands on its top is a stance, not a move: move is null there and near is that wall (can 'mantle').
+- near = the next obstacle ahead (his facing) within 400 px rising >= 18 above the surface he is on; can = step | mantle |
+  kong (moving >= 0.6 VMAX at a 60..115 box) | precision (thin) | jumpGrab | none. ground = the surface under his feet
+  (during a move from the planted feet; hanging: the floor below the wall). last.t = performance.now() / 1000.
+- Also precision (no input change): a jump within ~135 px of a narrow top (<= 40 px: pillars) or of a small platform
+  (<= 80 px) about level with him (the gap box); a jump that lands on a thin wall's top goes into balance.
+- Holds: brace (stick pulled away = let go), hang (up = climbUp, down = drop), balance (lean tips him: past ~0.85 he drops
+  off that side; walking steps off; a jump jumps off). After a drop the stick coming back up is not a jump.
+- Fight mode engages only standing on the floor (ground 0) and not in a move or hold; in the gym the course is ignored.
+- __game.teleport(x): standing at world x on whatever surface is there, still, walk mode. The v2-v4 checks in
+  tests/run.js teleport to x 13000 (clear ground east of the course) so they still measure flat-ground behaviour.

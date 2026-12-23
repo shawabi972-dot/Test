@@ -101,6 +101,14 @@
   // landing: hip height/velocity of the absorb spring, pose crouch from it, planted feet hold
   let lh = 0, lv = 0, landC = 0, landHold = 0, landHoldDur = 0.3, hardT = 0, lastJump = null, landShowT = 0;
   const holdX = [0, 0];
+  // ---------- terrain (v5) ----------
+  // supS: height of the surface carrying him (px up; the hips are held this much above where they'd be on the floor),
+  // smoothed, so a step up or down is a rise or a sink of the hips rather than a jump; supT: where it is heading
+  let supS = 0, supT = 0;
+  const ftLo = [0, 0], ftSw = [0, 0];   // per foot: the ground it lifted off from; 1 while it swings
+  let gaitCommit = false;               // computeTargets() may update the per-foot state (once per physics step)
+  let jG0 = 0, airTop = 0, flipLock = false;   // in the air: surface he left, highest hip height (world), no flip until the lean is let go
+  let wallAt = null;                    // the face ahead he can't step onto (slowing for it): { o, x, dist, top, rise, dir }
   // target blending across stage switches (stored relative to the pelvis)
   const bx = new Float64Array(N), by = new Float64Array(N);
   let blendT = 0, blendDur = 0;
@@ -108,6 +116,7 @@
   const parts = [];             // dust puffs, world coords
   let shakeT = 0;
   const NO_INPUT = { connected: false, source: 'none', id: '', mx: 0, cx: 0, cy: 0, mode: 'idle', raw: null, jc: null, jp: 0, jl: 0,
+    upc: null, js: 0, jsa: -1,
     fon: false, fch: 0, fpc: null, fpt: 'straight', fpp: 0.7, fpw: 0, fax: 0, fay: 0 };
   let input = NO_INPUT;
   let inputMissing = false;
@@ -120,6 +129,113 @@
   const crouchOf = y => Math.max(0, -y);   // 0..1 from the smoothed height dot
   const tallOf = y => Math.max(0, y);
   const sgn = v => (v < 0 ? -1 : 1);
+
+  // ---------- world (v5): the obstacle course from world.js (without it the floor is flat at y = 0) ----------
+  // An obstacle is a block standing on the floor: { x0, x1, top } (top = its height, px up; its surface is at y = -top).
+  const STEP_MIN = 18, STEP_MAX = 52;      // rise bands: curb < STEP_MIN <= step <= STEP_MAX < climb (CONTRACT.md v5)
+  const MANTLE_MAX = 155, REACH_MAX = 290;  // ...mantle up to MANTLE_MAX, jump to grab up to REACH_MAX
+  const KONG_MIN = 60, KONG_MAX = 115, KONG_CLEAR = 140, KONG_V = 0.6 * 400;   // monkey vault: rise, over if this deep, speed
+  const THIN_D = 24;                        // a thin wall / fence is at most this deep
+  const NO_OBS = Object.freeze([]);
+  let obsSrc = null, obsList = NO_OBS, worldWarned = false;
+  let nearObs = NO_OBS;                    // obstacles within reach of his body this step (broad phase)
+  const cNx = new Float64Array(N), cNy = new Float64Array(N);   // contact normals this step
+  function worldObj() { const W = window.World; return W && typeof W === 'object' ? W : null; }
+  function wWarn(name, e) { if (!worldWarned) { worldWarned = true; console.warn('World.' + name + ' failed', e); } }
+  // the course, checked once (blocks with finite numbers, sorted by x0)
+  function obstacles() {
+    const W = worldObj(), src = W && Array.isArray(W.OBSTACLES) ? W.OBSTACLES : null;
+    if (src === obsSrc) return obsList;
+    obsSrc = src;
+    obsList = src ? src.filter(o => o && Number.isFinite(+o.x0) && Number.isFinite(+o.x1) && Number.isFinite(+o.top) && +o.x1 > +o.x0 && +o.top > 0)
+      .map(o => ({ id: o.id !== undefined ? o.id : null, x0: +o.x0, x1: +o.x1, top: +o.top, kind: String(o.kind || 'box'), name: String(o.name || ''), ref: o }))
+      .sort((a, b) => a.x0 - b.x0) : NO_OBS;
+    return obsList;
+  }
+  // highest surface under [x - h, x + h] (px up; 0 = the floor)
+  function gndIn(L, x, h) { let g = 0; for (const o of L) if (o.x1 > x - h && o.x0 < x + h && o.top > g) g = o.top; return g; }
+  function groundAt(x, h) { return gndIn(obstacles(), x, h || 0); }
+  function gndNear(x, h) { return gndIn(nearObs, x, h || 0); }
+  function obstacleAt(x) { for (const o of obstacles()) if (x >= o.x0 && x <= o.x1) return o; return null; }
+  // the highest surface under [x - h, x + h] that is not above the point (x, y): what a body there rests on / falls to
+  function groundUnder(x, y, h) {
+    let g = 0;
+    for (const o of obstacles()) if (o.x1 > x - h && o.x0 < x + h && o.top > g && o.top <= -y + 8) g = o.top;
+    return g;
+  }
+  function updateNear() {
+    const L = obstacles();
+    // (in the gym the course isn't there: fight mode has its own floor and the bag)
+    if (!L.length || mode === 'fight') { nearObs = NO_OBS; return; }
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < N; i++) { if (px[i] < lo) lo = px[i]; if (px[i] > hi) hi = px[i]; }
+    lo -= 90; hi += 90;
+    let out = null;
+    for (const o of L) if (o.x1 > lo && o.x0 < hi) (out || (out = [])).push(o);
+    nearObs = out || NO_OBS;
+  }
+  // a circle against the blocks and the floor (own maths: used if World.collide is missing or fails)
+  const C_ = { x: 0, y: 0, nx: 0, ny: -1, hit: false };
+  function boxCollide(x, y, r) {
+    let cx = x, cy = y, hit = false, nx = 0, ny = -1;
+    for (const o of nearObs) {
+      if (cx + r <= o.x0 || cx - r >= o.x1 || cy - r >= 0 || cy + r <= -o.top) continue;
+      const qx = clamp(cx, o.x0, o.x1), qy = clamp(cy, -o.top, 0), dx = cx - qx, dy = cy - qy, d = Math.hypot(dx, dy);
+      if (d > 1e-9) {
+        if (d >= r) continue;
+        cx += dx / d * (r - d); cy += dy / d * (r - d); nx = dx / d; ny = dy / d;
+      } else {
+        const dl = cx - o.x0, dr = o.x1 - cx, dt = cy + o.top;
+        if (dt <= dl && dt <= dr) { cy = -o.top - r; nx = 0; ny = -1; }
+        else if (dl < dr) { cx = o.x0 - r; nx = -1; ny = 0; }
+        else { cx = o.x1 + r; nx = 1; ny = 0; }
+      }
+      hit = true;
+    }
+    if (cy > -r) { cy = -r; hit = true; nx = 0; ny = -1; }
+    C_.x = cx; C_.y = cy; C_.nx = nx; C_.ny = ny; C_.hit = hit;
+    return C_;
+  }
+  const CW_ = { x: 0, y: 0, nx: 0, ny: -1, depth: 0, hit: false, onTop: false, obstacle: null, wall: null };
+  // prevX, prevY: where the point was at the start of the step (the world keeps a fast point from tunnelling through)
+  function collideAt(x, y, r, prevX, prevY) {
+    const W = worldObj();
+    if (W && (typeof W.collideInto === 'function' || typeof W.collide === 'function')) {
+      try {
+        const c = typeof W.collideInto === 'function' ? W.collideInto(CW_, x, y, r, prevX, prevY) : W.collide(x, y, r, prevX, prevY);
+        if (c && Number.isFinite(c.x) && Number.isFinite(c.y)) {
+          let nx = Number(c.nx), ny = Number(c.ny);
+          const nl = Math.hypot(nx, ny);
+          if (nl > 1e-6) { nx /= nl; ny /= nl; } else { nx = 0; ny = -1; }
+          C_.x = c.x; C_.y = c.y; C_.nx = nx; C_.ny = ny; C_.hit = !!c.hit && (c.x !== x || c.y !== y || c.depth > 0);
+          return C_;
+        }
+      } catch (e) { wWarn('collide', e); }
+    }
+    return boxCollide(x, y, r);
+  }
+  // every point out of the floor and the blocks: the part of its speed into the surface bounces back a little
+  // (as off the floor), the contact normal is kept for friction and for telling a landing from a wall
+  function worldContacts() {
+    for (let i = 0; i < N; i++) {
+      const c = collideAt(px[i], py[i], RAD[i], ox[i], oy[i]);
+      if (!c.hit) continue;
+      px[i] = c.x; py[i] = c.y;
+      const vn = (px[i] - ox[i]) * c.nx + (py[i] - oy[i]) * c.ny;
+      if (vn < 0) { ox[i] += 1.15 * vn * c.nx; oy[i] += 1.15 * vn * c.ny; }
+      contact[i] = 1; cNx[i] = c.nx; cNy[i] = c.ny;
+    }
+  }
+  // sliding friction along whatever surface a point touches (or rests on, within 0.5 px)
+  function worldFriction(frOf) {
+    for (let i = 0; i < N; i++) {
+      let nx = 0, ny = -1;
+      if (contact[i]) { nx = cNx[i]; ny = cNy[i]; }
+      else if (py[i] < -(gndNear(px[i], 0) + RAD[i]) - 0.5) continue;
+      const fr = frOf(i), vt = -(px[i] - ox[i]) * ny + (py[i] - oy[i]) * nx;
+      ox[i] -= fr * vt * ny; oy[i] += fr * vt * nx;
+    }
+  }
 
   // Speed is continuous in the stick: |x| * VMAX, scaled by height and by lean relative to
   // the way the stick points: leaning in drives him faster, leaning away brakes.
@@ -183,6 +299,70 @@
     return cx * lerp(15, 9, mv) - faceS * c * 13 * (1 - 0.5 * mv) - face * 10 * skidAmt;
   }
 
+  // ---- the gait on uneven ground (v5) ----
+  // The ground as the gait reads it from the support height ref: a step up or down is real; a drop deeper than a step
+  // reads as level (he walks out over it and drops), and so does a face too high to step onto (he is kept off it)
+  function gaitG(x, h, ref) { const g = gndNear(x, h); return Math.abs(g - ref) > STEP_MAX ? ref : g; }
+  // This foot's ground: standing still, under it; walking, the ground it touched down on for the whole stance (a
+  // foot sliding with the stride doesn't drop off an edge), and swinging, toward where it will touch down: up a step
+  // early in the swing; down a step at once (swingClear keeps it over the edge it is leaving)
+  function footG(fi, p, ax, D, dir, L, r) {
+    const pp = ((p % 1) + 1) % 1;
+    if (!(gaitAmt > 0.3 && phase === 'up')) {
+      const here = gaitG(ax + dir * 7, 10, supS);
+      if (gaitCommit) { ftSw[fi] = 0; ftLo[fi] = here; }
+      return here;
+    }
+    if (pp < D) {
+      if (ftSw[fi] && gaitCommit) { ftSw[fi] = 0; ftLo[fi] = gaitG(ax + dir * 7, 10, supS); }
+      return ftLo[fi];
+    }
+    if (gaitCommit) ftSw[fi] = 1;
+    const u = (pp - D) / (1 - D), tau = (1 - pp) / Math.max(cad, 0.3);
+    // the touch-down spot: where the gait will plant it, carried on by his speed, within a stride of the hips
+    const hT = px[PELV] + vAct * tau;
+    const xTd = clamp(base + vCmd * tau + face * (L / 2 + r * 6 + 14 * skidAmt), hT - 45, hT + 45);
+    const gTd = gaitG(xTd + dir * 7, 10, supS), g0 = ftLo[fi];
+    return gTd > g0 ? lerp(g0, gTd, smooth(u / 0.5)) : gTd;
+  }
+  // Lowest ankle height (px up) for a swinging foot at ax moving toward dir, standing on gF: clear of every block
+  // above gF that is under the foot, and rising into the ones ahead along a slope (it lifts as it comes, no pop)
+  function swingClear(ax, dir, gF) {
+    const lo = dir > 0 ? ax - 4 : ax - LEN.foot - 3, hi = dir > 0 ? ax + LEN.foot + 3 : ax + 4;
+    let need = 0;
+    for (const o of nearObs) {
+      if (o.top <= gF + 2 || o.top > supS + STEP_MAX + 2) continue;   // below the foot already, or a wall
+      let gap;
+      if (o.x1 > lo && o.x0 < hi) gap = 0;
+      else if (dir > 0 ? o.x0 >= hi : o.x1 <= lo) gap = dir > 0 ? o.x0 - hi : lo - o.x1;
+      else continue;                                                  // behind it: the foot is leaving it
+      const h = o.top + 11 - 0.8 * gap;
+      if (h > need) need = h;
+    }
+    return need;
+  }
+  // a foot never steps into a face too high to step onto: it is kept on the side of it the hips are on
+  function keepOffWalls(ax, dir, hx) {
+    for (const o of nearObs) {
+      if (o.top <= supS + STEP_MAX) continue;
+      const lo = dir > 0 ? ax - 4 : ax - LEN.foot - 3, hi = dir > 0 ? ax + LEN.foot + 3 : ax + 4;
+      if (hi <= o.x0 || lo >= o.x1) continue;
+      ax += hx < (o.x0 + o.x1) / 2 ? o.x0 - hi : o.x1 - lo;
+    }
+    return ax;
+  }
+  // The height the hips ride over: the ground in a window a little ahead of them as he goes (a step is taken as the
+  // hips come up to it), centred and narrow while he stands
+  const SUP_K = [[-1, 0.25], [-0.5, 0.75], [0, 1], [0.5, 0.75], [1, 0.25]];
+  function supportTarget() {
+    if (!nearObs.length) return 0;
+    const dir = Math.abs(vCmd) > 5 ? sgn(vCmd) : face, mv = gaitAmt;
+    const c = 14 * mv, w = 12 + 18 * mv;
+    let s = 0, ws = 0;
+    for (const [k, wt] of SUP_K) { s += wt * gaitG(px[PELV] + dir * (c + k * w), 2, supS); ws += wt; }
+    return s / ws;
+  }
+
   function computeTargets() {
     const t = simTime;
     const hx = px[PELV], hy = py[PELV];
@@ -224,12 +404,13 @@
       - idle * (1 + Math.sin(t * 1.7)) * 0.6 * (1 - 0.7 * crouch) - 9 * turning - 8 * skidAmt;
     if (phase === 'rising') h = riseH;
     if (jst === 4) h -= hipTarget() - lh;                  // landing: the absorb spring's dip
-    tx[PELV] = hx; ty[PELV] = -h;
+    const S = supS, terr = nearObs.length > 0;             // the surface carrying him (v5 terrain)
+    tx[PELV] = hx; ty[PELV] = -(h + S);
 
     // legs; low hips can't kick the heel up behind without dragging the knee, so less kick
     const kickK = lerp(0.2, 1, smooth((hipTarget() - 48) / 30)) * (jst === 4 ? 0.35 : 1);
-    const legs = [[KA, AA, TA, phi, 1], [KB, AB, TB, phi + 0.5, -1]];
-    for (const [k, a, to, p, side] of legs) {
+    const legs = [[KA, AA, TA, phi, 1, 0], [KB, AB, TB, phi + 0.5, -1, 1]];
+    for (const [k, a, to, p, side, fi] of legs) {
       const [gx, gy, pitch] = footRel(p, L, D, lift, r, back, sp, kickK);
       // standing: a slightly wider stance when shifting weight; the foot on the far side unweights
       const worldSide = fs * side;
@@ -243,29 +424,51 @@
         // kneel: feet tucked behind the hips, then step under them to stand
         axw = lerp(axw, base - face * 22, kneelAmt);
       }
-      if (jst === 4) {
-        // landing: no foot kicks up behind him (at least 20 px below the hips, at most 50 px back)
-        ayw = Math.max(ayw, -h + 20);
-        if ((axw - hx) * face < -50) axw = hx - face * 50;
+      // landing: no foot kicks up behind him (at most 50 px back; at least 20 px below the hips, below)
+      if (jst === 4 && (axw - hx) * face < -50) axw = hx - face * 50;
+      // just landed: the feet stay where they touched down, then hand over to the gait
+      const hw = landHold > 0 ? smooth(landHold) : 0;
+      if (hw > 0) axw = lerp(axw, holdX[side > 0 ? 0 : 1], hw);
+      // terrain: the ground under this foot, or (swinging) from where it lifted toward where it will land, and
+      // lifted clear of every edge on its way; never into a face too high to step onto
+      let gF = 0;
+      if (terr) {
+        axw = keepOffWalls(axw, fsg, hx);
+        gF = footG(fi, p, axw, D, fsg, L, r);
+        const ay0 = ayw;
+        ayw -= gF;
+        if (ftSw[fi] && hw < 1) {
+          // a swinging foot is never lifted above 22 px under the hips by the ground (only as high as on the flat)
+          ayw = Math.max(ayw, Math.min(ay0, -(h + S) + 22));
+          ayw = Math.min(ayw, -swingClear(axw, fsg, gF));
+        }
       }
-      if (landHold > 0) {
-        // just landed: the feet stay where they touched down, then hand over to the gait
-        const hw = smooth(landHold);
-        axw = lerp(axw, holdX[side > 0 ? 0 : 1], hw); ayw = lerp(ayw, -4, hw);
-      }
+      if (jst === 4) ayw = Math.max(ayw, -(h + S) + 20);
+      if (hw > 0) ayw = lerp(ayw, -(gF + 4), hw);
       // never reach further than a nearly straight leg: low hips take shorter steps
-      const vert = h + ayw;                                // hip height above the foot
+      if (terr && gF < S - 3 && Math.abs(axw - hx) < 0.97 * LEG) {
+        // stepping down: the foot keeps its place over the lower ground and reaches down as far as the leg goes (it
+        // touches down as the hips sink), instead of being pulled back over the edge
+        ayw = Math.min(ayw, -(h + S) + Math.sqrt((0.97 * LEG) ** 2 - (axw - hx) ** 2));
+      }
+      const vert = h + S + ayw;                            // hip height above the foot
       const reach = Math.sqrt(Math.max(36, (0.97 * LEG) ** 2 - vert * vert));
       axw = clamp(axw, hx - reach, hx + reach);
+      let gT = gF;
+      if (terr) {
+        // and never into a block it could stand on
+        ayw = Math.min(ayw, -(gaitG(axw + fsg * 7, 10, S) + 4));
+        gT = Math.max(gF, gaitG(axw + fsg * LEN.foot, 3, S));
+      }
       tx[a] = axw; ty[a] = ayw;
       const standPitch = Math.asin(clamp(heelUp / LEN.foot, 0, 0.95));
       const pt = pitch * mv + standPitch;
       tx[to] = axw + fsg * Math.cos(pt) * LEN.foot;
-      ty[to] = Math.min(ayw + Math.sin(pt) * LEN.foot, -2) + (fyr === 0 && pt >= 0 ? 2 : 0);
+      ty[to] = Math.min(ayw + Math.sin(pt) * LEN.foot, -(gT + 2)) + (fyr === 0 && pt >= 0 ? 2 : 0);
       if ((px[to] - px[a]) * fsg < 3 && Math.abs(fs) > 0.3) { // foot still points the old way after a turn: swing the toe over the top
         tx[to] = px[a] + fsg * 6; ty[to] = py[a] - LEN.foot;
       }
-      const [kx, ky] = legIK(hx, phase === 'rising' ? -h : hy, axw, ayw, fs);
+      const [kx, ky] = legIK(hx, phase === 'rising' ? -(h + S) : hy, axw, ayw, fs);
       tx[k] = kx; ty[k] = ky;
     }
 
@@ -285,7 +488,7 @@
       let hx_ = ex + fsg * Math.sin(fa) * LEN.fore, hy_ = ey + Math.cos(fa) * LEN.fore;
       if (phase === 'rising' && kneelAmt > 0) {
         // hands on the ground in front of the shoulders
-        const gx_ = nx + face * 10, gy_ = -3;
+        const gx_ = nx + face * 10, gy_ = -(S + 3);
         hx_ = lerp(hx_, gx_, kneelAmt); hy_ = lerp(hy_, gy_, kneelAmt);
         ex = lerp(ex, (nx + gx_) / 2 - face * 4, kneelAmt); ey = lerp(ey, (ny + gy_) / 2, kneelAmt);
       }
@@ -305,7 +508,10 @@
   }
 
   function resetPose(x) {
-    for (let i = 0; i < N; i++) { px[i] = x; py[i] = -hipTarget(); }
+    // standing on whatever surface is there
+    supS = supT = groundAt(x, 10); ftLo[0] = ftLo[1] = supS; ftSw[0] = ftSw[1] = 0;
+    for (let i = 0; i < N; i++) { px[i] = x; py[i] = -(hipTarget() + supS); }
+    updateNear();
     simTime = 0; gaitAmt = 0; runB = 0; sprintB = 0; base = x; faceS = face; shiftX = bodyShift();
     computeTargets();
     // run the IK a couple of times from the pelvis outward
@@ -484,11 +690,12 @@
   }
 
   function dust(x, n, spread, up, size, dir) {
+    const g = groundUnder(x, Math.max(py[AA], py[AB]), 6);
     for (let k = 0; k < n; k++) {
       const s = (k % 2 ? 1 : -1) * (dir ? (k % 3 === 0 ? -0.4 : 1) * sgn(dir) : 1);
       const r = Math.random();
       parts.push({
-        x: x + (Math.random() - 0.5) * 14, y: -2 - Math.random() * 3,
+        x: x + (Math.random() - 0.5) * 14, y: -(g + 2 + Math.random() * 3), g,
         vx: s * spread * (0.35 + 0.65 * r), vy: -up * (0.3 + 0.7 * Math.random()),
         r: size * (0.5 + 0.5 * Math.random()), life: 0, max: 0.35 + 0.35 * Math.random(),
       });
@@ -502,7 +709,7 @@
       if (q.life >= q.max) { parts.splice(k, 1); continue; }
       const drag = Math.exp(-dt * 5);
       q.vx *= drag; q.vy = q.vy * drag + 25 * dt;        // drifts up and settles
-      q.x += q.vx * dt; q.y = Math.min(-1, q.y + q.vy * dt);
+      q.x += q.vx * dt; q.y = Math.min(-q.g - 1, q.y + q.vy * dt);
     }
   }
 
@@ -510,9 +717,10 @@
   function jArmTop() { return lerp(1.5, 2.75, smooth((jPow - 0.25) / 0.6)); }
 
   function startJump(p) {
+    if (pkJump(clamp(Number.isFinite(p) ? p : 0.75, 0.25, 1))) return;   // v5: grab / cat leap / precision / vault
     jPow = clamp(Number.isFinite(p) ? p : 0.75, 0.25, 1);
     const q = (jPow - 0.25) / 0.75;
-    const h = -py[PELV];
+    const h = -py[PELV] - supS;
     catchT = 0; catchCount = 0; stopState = 0; stopT = 0; hardT = 0; landC = 0; landHold = 0;
     jT = 0;
     jPushLean0 = jLean0 = torsoAngle() * face;
@@ -546,15 +754,16 @@
     const [, , vx, vy] = comVel();
     const leanIn = Math.abs(vCmd) > 30 ? clamp(comXs * sgn(vCmd), 0, 1) : 0;
     jVx = vCmd * (1 + 0.1 * leanIn);
-    const hr = -py[PELV];
+    const hr = -py[PELV] - supS;                   // hip height above the surface he takes off from
     const [, cyc] = comVel();
-    jComOff = -cyc - hr;                           // centre of mass above the hips, legs extended
+    jComOff = -cyc + py[PELV];                     // centre of mass above the hips, legs extended
     const rise = Math.max(3, STAND_H + jGoalH - hr);
     jV0 = Math.sqrt(2 * G * rise) * 1.04;
     const dvx = jVx - vx, dvy = -jV0 - vy;
     for (let i = 0; i < N; i++) { ox[i] -= dvx * DT; oy[i] -= dvy * DT; }
     jst = 3; jT = 0; airT = 0; airMaxH = Math.max(0, hr - STAND_H);
-    airR = 0; airW = 0; spinL = 0; tuck = 0; reach = 0; flipHeld = false; flipTried = false;
+    airR = 0; airW = 0; spinL = 0; tuck = 0; reach = 0; flipHeld = false; flipTried = false; flipLock = false;
+    jG0 = supS; airTop = -py[PELV];
     airSp = clamp(Math.abs(jVx) / VMAX, 0, 1.12);
     airLeanP = 0.02;
     airTorsoPrev = torsoAngle(); airTorso = airTorsoPrev;
@@ -586,7 +795,7 @@
       sArm = lerp(Math.min(jArm0, -0.9), jArmTop(), smooth(u * 1.25)); eArm = lerp(0.35, 0.06, smooth(u * 1.4));
       pitch = jPitch * smooth((u - 0.4) / 0.6);           // toes push last
     }
-    ty[PELV] = -h; tx[PELV] = hx;
+    ty[PELV] = -(h + supS); tx[PELV] = hx;
     tx[NECK] = hx + f * Math.sin(lean) * LEN.torso; ty[NECK] = hy - Math.cos(lean) * LEN.torso;
     const hl = lean * 0.75 - (jst === 2 ? 0.15 * u : 0);
     tx[HEAD] = tx[NECK] + f * Math.sin(hl) * LEN.neck; ty[HEAD] = ty[NECK] - Math.cos(hl) * LEN.neck;
@@ -604,8 +813,8 @@
       }
       // planted: the toe stays, the ankle rises about it
       const toeX = jToe[li];
-      const ax_ = toeX - f * Math.cos(pitch) * LEN.foot, ay_ = -4 - Math.sin(pitch) * (LEN.foot - 2);
-      tx[a] = ax_; ty[a] = ay_; tx[to] = toeX; ty[to] = 0;
+      const ax_ = toeX - f * Math.cos(pitch) * LEN.foot, ay_ = -(supS + 4) - Math.sin(pitch) * (LEN.foot - 2);
+      tx[a] = ax_; ty[a] = ay_; tx[to] = toeX; ty[to] = -supS;
       const [kx, ky] = legIK(hx, hy, ax_, ay_, faceS);
       tx[k] = kx; ty[k] = ky;
     }
@@ -712,7 +921,8 @@
     const mag = Math.abs(lb), d = sgn(lb);
     const LMAX = 8 + 5 * airSp;                  // open-body spin rate cap (rad/s)
     let tuckG = natT, reachUse = reachG;
-    flipHeld = mag >= 0.6 && airT > 0.02;
+    if (flipLock && mag < 0.3) flipLock = false;
+    flipHeld = mag >= 0.6 && airT > 0.02 && !flipLock;
     if (flipHeld) {
       const k = clamp((mag - 0.5) / 0.5, 0, 1);
       spinL = clamp(spinL + d * (10.5 + 7 * airSp) * k * dt, -LMAX, LMAX);
@@ -754,12 +964,16 @@
 
   function airStep(dt) {
     airT += dt;
-    const [, ccy, vcx, vcy] = comVel();
+    const [ccx, ccy, vcx, vcy] = comVel();
     const vU = -vcy;
-    // time until the legs can reach the ground, from the centre of mass (the hips swing round it in a flip)
-    const dh = -ccy - (LAND_H + jComOff);
+    // time until the legs can reach the ground, from the centre of mass (the hips swing round it in a flip); the
+    // ground is whatever surface is below him (v5)
+    const gB = nearObs.length ? groundUnder(ccx + vcx * clamp(airTL, 0, 0.6), Math.max(py[AA], py[AB]), 10) : 0;
+    const dh = -ccy - gB - (LAND_H + jComOff);
     const disc = vU * vU + 2 * G * dh;
     airTL = disc > 0 ? Math.max(0, (vU + Math.sqrt(disc)) / G) : 0;
+    // v5: a big drop while moving lands in a parkour roll; hands passing an edge he can hang from catch it
+    if (pkAirMoves(ccx, ccy, vcx, vU, gB)) { moveStep(dt); return; }
     airControl(dt, vU);
     airTargets();
     applyBlend(dt);
@@ -799,6 +1013,7 @@
       for (let i = 0; i < N; i++) { px[i] -= mx / mm; ox[i] -= mx / mm; py[i] -= my / mm; oy[i] -= my / mm; }
     }
     contact.fill(0);
+    const obs = nearObs.length > 0;
     for (let it = 0; it < ITER; it++) {
       for (const [a, b, len] of CONS) {
         const dx = px[b] - px[a], dy = py[b] - py[a];
@@ -808,7 +1023,8 @@
         px[a] += dx * diff * wa; py[a] += dy * diff * wa;
         px[b] -= dx * diff * wb; py[b] -= dy * diff * wb;
       }
-      for (let i = 0; i < N; i++) {
+      if (obs) worldContacts();
+      else for (let i = 0; i < N; i++) {
         if (py[i] > -RAD[i]) {
           py[i] = -RAD[i];
           if (oy[i] < py[i]) oy[i] = py[i] + (oy[i] - py[i]) * -0.15;
@@ -816,7 +1032,8 @@
         }
       }
     }
-    for (let i = 0; i < N; i++) if (contact[i]) { const v = px[i] - ox[i]; ox[i] = px[i] - v * (1 - FRIC[i]); }
+    if (obs) { for (let i = 0; i < N; i++) if (contact[i]) { const fr = FRIC[i], vt = -(px[i] - ox[i]) * cNy[i] + (py[i] - oy[i]) * cNx[i]; ox[i] -= fr * vt * cNy[i]; oy[i] += fr * vt * cNx[i]; } }
+    else for (let i = 0; i < N; i++) if (contact[i]) { const v = px[i] - ox[i]; ox[i] = px[i] - v * (1 - FRIC[i]); }
     for (let i = 0; i < N; i++) if (!Number.isFinite(px[i]) || !Number.isFinite(py[i]) || Math.abs(px[i] - px[PELV]) > 400) {
       const x0 = Number.isFinite(px[PELV]) ? px[PELV] : 0;
       resetPose(x0); vCmd = 0; vAct = 0; aCmd = 0; phase = 'up'; strength = 1; fallDir = null; jst = 0;
@@ -828,16 +1045,17 @@
     airRot = -face * (airTorso - face * airLeanP - airTh0);
     const [, , vx2, vy2] = comVel();
     vAct = vx2;
-    const hNow = -py[PELV];
+    const hNow = -py[PELV] - jG0;
     airMaxH = Math.max(airMaxH, hNow - STAND_H);
+    airTop = Math.max(airTop, -py[PELV]);
     hipLP += (hNow - hipLP) * Math.min(1, dt * 5);
     comBodyLP += (0 - comBodyLP) * Math.min(1, dt * 6);
     const off = Math.abs(wrapPi(airRot));
     balance += (clamp(0.8 * off / 0.9, 0, 1) - balance) * Math.min(1, dt * 12);
     if (airT > 0.06) {
-      const feet = contact[AA] || contact[AB] || contact[TA] || contact[TB];
-      const body = contact[HEAD] || contact[NECK] || contact[PELV] || contact[HA] || contact[HB] ||
-        contact[EA] || contact[EB] || contact[KA] || contact[KB];
+      const on = obs ? (i => contact[i] && cNy[i] < -0.5) : (i => contact[i]);
+      const feet = on(AA) || on(AB) || on(TA) || on(TB);
+      const body = on(HEAD) || on(NECK) || on(PELV) || on(HA) || on(HB) || on(EA) || on(EB) || on(KA) || on(KB);
       if (body || (feet && vy2 > 0)) land(!!body, vx2, vy2);
       else if (feet && airT > 2.5) land(false, vx2, vy2);
     }
@@ -875,7 +1093,10 @@
     jst = 4; jT = 0;
     vCmd = vcx; vAct = vcx; aCmd = 0;
     shiftX = bodyShift(); base = px[PELV] - shiftX;
-    lh = -py[PELV]; lv = -vcy;
+    const gL = nearObs.length ? groundUnder((px[AA] + px[AB]) / 2, Math.max(py[AA], py[AB]), 10) : 0;
+    supS = supT = gL; ftLo[0] = ftLo[1] = gL; ftSw[0] = ftSw[1] = 0;
+    if (gL > 0 && !bodyHit && Math.abs(errEff) <= LAND_OK && pkLandThin(gL)) { lastJump = rec; jCool = JUMP_COOL; return; }
+    lh = -py[PELV] - gL; lv = -vcy;
     if (rec.flips) lv = Math.min(lv, -320);   // coming out of a flip he sinks into it
     holdX[0] = px[AA]; holdX[1] = px[AB];
     const moving = Math.abs(vcx) > 60;
@@ -890,6 +1111,1927 @@
     tuck = 0; reach = 0;
     dampSpin(0.7);                         // legs and hips soak up what is left of the spin
     startBlend(0.06);
+  }
+
+  // ---- PkPose: ported verbatim from the motion design (scratchpad/parkour/pkpose.js); the wrapper only is changed ----
+  // PkPose: parkour moves for the 13-point ragdoll in game.js: keyframe data + a sampler.
+  // Pure functions, no DOM. Browser: window.PkPose. Node: require('./pkpose.js').
+  //
+  // OBSTACLE FRAME (every move is authored in it): origin = the obstacle's NEAR TOP CORNER, x = his travel
+  // direction (+ = toward and across the obstacle), y = DOWN. Top surface y = 0 for x in [0, depth]; the floor he
+  // comes from is y = +rise (x < 0); the floor beyond the far face is y = +farRise (x > depth, default = rise).
+  // World: wx = faceX + face * x, wy = -top + y   (faceX = World.ahead().faceX, top = obstacle top above the floor).
+  // Moves with another terrain say so in M.terrain: 'edge' (stepDown: he leaves a platform; origin = its edge, the
+  // platform is x <= 0, the lower floor y = +rise for x > 0) and 'flat' (roll: origin = touchdown point, floor y = 0).
+  //
+  // RIG: points HEAD 0, NECK 1 (= both shoulders), PELV 2, KA 3, AA 4, TA 5, KB 6, AB 7, TB 8, EA 9, HA 10, EB 11, HB 12.
+  // A = near limbs, B = far limbs. Bone lengths LEN below; every pose this module returns has exact bone lengths.
+  //
+  // ANGLES. torso = angle of PELV->NECK from vertical, head = angle of NECK->HEAD from vertical; radians, + = leaning
+  // toward +x. Limb angles in keys are DEGREES, absolute bone directions in the frame: 0 = +x (forward), 90 = down,
+  // 180 = back, 270 / -90 = up.  armA/armB = [upper arm, forearm], legA/legB = [thigh, shin, foot].
+  // Internally (and in jArm / jLeg keys) limbs are joint angles: shoulder = upper - torsoDir, elbow flex = upper - fore,
+  // hip = thigh - torsoDir, knee flex = shin - thigh, ankle = foot - shin, with torsoDir = torso - 90deg.
+  // Interpolating joint angles keeps every in-between pose anatomical (no wrap-around, no elbow/knee flipping).
+  //
+  // BEND SIDE (the haymaker lesson): side +1 is the anatomical bend and is what every key here uses.
+  //   elbow (+1): the upper arm is the shoulder->hand line turned by +a in this x-forward / y-down frame
+  //               (= game.js fpArmIK side 1: elbow BELOW the line for a hand in front, BEHIND it for a hand below the
+  //               shoulder (push-up / dip / mantle press), IN FRONT of it for a hand overhead (hang, pull-up)).
+  //   knee  (+1): the thigh is the hip->ankle line turned by -a (= game.js legIK with fs = +1): the knee points
+  //               forward/up, the shin folds back.  Facing left, mirror x; the bend sides mirror with it.
+  const PkPose = (function () {
+    'use strict';
+    const PI = Math.PI, TAU = 2 * PI, D2R = PI / 180, R2D = 180 / PI;
+
+    // ---------- rig ----------
+    const LEN = { neck: 18, torso: 56, thigh: 42, shin: 42, foot: 16, upper: 30, fore: 28 };
+    const G = 1100;
+    const RIG = {
+      LEN, G, STAND_H: 83,
+      REACH_SAFE: 57.5,          // never ask a hand to be further than this from NECK (elbow ~165 deg)
+      HAND_MIN: 16.5,            // ...or closer (elbow folded to the rig's 31 deg limit)
+      LEG_SAFE: 83,              // hip->ankle at most (leg nearly straight)
+      LEG_MIN: 14,
+      RAD: [11, 4, 6, 4, 4, 2, 4, 4, 2, 3, 3, 3, 3],   // game.js collision radii per point
+      // joint ranges (deg) = game.js LIMITS (the checker uses them)
+      JOINT: { elbow: [-3, 149], knee: [-3, 143], hip: [48, 214], ankle: [-116, -33], neck: [-34, 34] },
+    };
+    const IDX = { HEAD: 0, NECK: 1, PELV: 2, KA: 3, AA: 4, TA: 5, KB: 6, AB: 7, TB: 8, EA: 9, HA: 10, EB: 11, HB: 12 };
+    // real segment mass fractions (for the centre of mass that the flight phases keep ballistic)
+    const SEG = [
+      [0, 0, 0.081],              // head (point)
+      [2, 1, 0.497],              // trunk (PELV-NECK midpoint)
+      [1, 9, 0.028], [9, 10, 0.022], [1, 11, 0.028], [11, 12, 0.022],
+      [2, 3, 0.100], [3, 4, 0.0465], [4, 5, 0.0145], [2, 6, 0.100], [6, 7, 0.0465], [7, 8, 0.0145],
+    ];
+
+    // ---------- small maths ----------
+    const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const wrapTo = (a, lo) => lo + (((a - lo) % TAU) + TAU) % TAU;          // into [lo, lo + 2pi)
+    const EASE = {
+      linear: u => u,
+      inOut: u => 0.5 - 0.5 * Math.cos(PI * clamp(u, 0, 1)),
+      in2: u => { u = clamp(u, 0, 1); return u * u; },
+      in3: u => { u = clamp(u, 0, 1); return u * u * u; },
+      out2: u => { u = clamp(u, 0, 1); return 1 - (1 - u) * (1 - u); },
+      out3: u => { u = clamp(u, 0, 1); return 1 - Math.pow(1 - u, 3); },
+      smooth: u => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); },
+    };
+    // canonical ranges for joint angles (rad): the cut sits in the middle of the impossible arc, so linear
+    // interpolation between two anatomical keys never swings through it
+    const JR = {
+      sh: -70 * D2R,   // shoulder: flexion overhead ~0, hanging 180, extension behind ~240; cut at 290 / -70
+      el: -110 * D2R,  // elbow flex -3..149
+      hip: -49 * D2R,  // hip 48..214
+      kn: -110 * D2R,  // knee flex -3..143
+      an: -255 * D2R,  // ankle -116..-33
+      nk: -PI,         // neck
+    };
+
+    // ---------- IK (explicit bend side; +1 = anatomical, see the header) ----------
+    // arm from shoulder (nx, ny) to hand (hx, hy): absolute [upper, fore] radians and the hand actually reached
+    function armIK(nx, ny, hx, hy, side) {
+      const dx = hx - nx, dy = hy - ny, d0 = Math.hypot(dx, dy) || 1e-6;
+      const d = clamp(d0, RIG.HAND_MIN, RIG.REACH_SAFE);
+      const base = Math.atan2(dy, dx);
+      const a = Math.acos(clamp((LEN.upper * LEN.upper + d * d - LEN.fore * LEN.fore) / (2 * LEN.upper * d), -1, 1));
+      const up = base + (side < 0 ? -1 : 1) * a;
+      const ex = nx + Math.cos(up) * LEN.upper, ey = ny + Math.sin(up) * LEN.upper;
+      const rx = nx + Math.cos(base) * d, ry = ny + Math.sin(base) * d;
+      return { up, fore: Math.atan2(ry - ey, rx - ex), miss: d0 - d };
+    }
+    // leg from hip (px_, py_) to ankle (ax, ay): absolute [thigh, shin] radians
+    function legIK(px_, py_, ax, ay, side) {
+      const dx = ax - px_, dy = ay - py_, d0 = Math.hypot(dx, dy) || 1e-6;
+      const d = clamp(d0, RIG.LEG_MIN, RIG.LEG_SAFE);
+      const base = Math.atan2(dy, dx);
+      const a = Math.acos(clamp((LEN.thigh * LEN.thigh + d * d - LEN.shin * LEN.shin) / (2 * LEN.thigh * d), -1, 1));
+      const th = base - (side < 0 ? -1 : 1) * a;
+      const kx = px_ + Math.cos(th) * LEN.thigh, ky = py_ + Math.sin(th) * LEN.thigh;
+      const rx = px_ + Math.cos(base) * d, ry = py_ + Math.sin(base) * d;
+      return { th, sh: Math.atan2(ry - ky, rx - kx), miss: d0 - d };
+    }
+
+    // ---------- canonical pose <-> points ----------
+    // pose: { x, y (pelvis), th (torso), nk (head - torso), aA/aB: [shoulder, elbowFlex], lA/lB: [hip, knee, ankle] }
+    const torsoDir = th => th - PI / 2;
+    function neckOf(P) { return [P.x + Math.sin(P.th) * LEN.torso, P.y - Math.cos(P.th) * LEN.torso]; }
+    function points(P) {
+      const pts = new Array(13);
+      const N = neckOf(P), td = torsoDir(P.th), h = P.th + P.nk;
+      pts[2] = [P.x, P.y]; pts[1] = N;
+      pts[0] = [N[0] + Math.sin(h) * LEN.neck, N[1] - Math.cos(h) * LEN.neck];
+      for (const [a, ei, hi] of [[P.aA, 9, 10], [P.aB, 11, 12]]) {
+        const up = td + a[0], fo = up - a[1];
+        const E = [N[0] + Math.cos(up) * LEN.upper, N[1] + Math.sin(up) * LEN.upper];
+        pts[ei] = E; pts[hi] = [E[0] + Math.cos(fo) * LEN.fore, E[1] + Math.sin(fo) * LEN.fore];
+      }
+      for (const [l, ki, ai, ti] of [[P.lA, 3, 4, 5], [P.lB, 6, 7, 8]]) {
+        const thg = td + l[0], sh = thg + l[1], ft = sh + l[2];
+        const K = [P.x + Math.cos(thg) * LEN.thigh, P.y + Math.sin(thg) * LEN.thigh];
+        const A = [K[0] + Math.cos(sh) * LEN.shin, K[1] + Math.sin(sh) * LEN.shin];
+        pts[ki] = K; pts[ai] = A; pts[ti] = [A[0] + Math.cos(ft) * LEN.foot, A[1] + Math.sin(ft) * LEN.foot];
+      }
+      return pts;
+    }
+    const ang = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]);
+    function fromPoints(p) {
+      const th = Math.atan2(p[1][0] - p[2][0], -(p[1][1] - p[2][1]));
+      const h = Math.atan2(p[0][0] - p[1][0], -(p[0][1] - p[1][1]));
+      const td = torsoDir(th);
+      const arm = (e, hd) => { const up = ang(p[1], p[e]), fo = ang(p[e], p[hd]); return [wrapTo(up - td, JR.sh), wrapTo(up - fo, JR.el)]; };
+      const leg = (k, a, t) => { const tg = ang(p[2], p[k]), sh = ang(p[k], p[a]), ft = ang(p[a], p[t]);
+        return [wrapTo(tg - td, JR.hip), wrapTo(sh - tg, JR.kn), wrapTo(ft - sh, JR.an)]; };
+      return { x: p[2][0], y: p[2][1], th, nk: wrapTo(h - th, JR.nk), aA: arm(9, 10), aB: arm(11, 12), lA: leg(3, 4, 5), lB: leg(6, 7, 8) };
+    }
+    const clonePose = P => ({ x: P.x, y: P.y, th: P.th, nk: P.nk, aA: P.aA.slice(), aB: P.aB.slice(), lA: P.lA.slice(), lB: P.lB.slice() });
+    function com(pts) {
+      let x = 0, y = 0;
+      for (const [a, b, m] of SEG) { x += m * (pts[a][0] + pts[b][0]) / 2; y += m * (pts[a][1] + pts[b][1]) / 2; }
+      return [x, y];
+    }
+    // joint angles from absolute ones (for a pose being built)
+    const armRel = (th, up, fo) => [wrapTo(up - torsoDir(th), JR.sh), wrapTo(up - fo, JR.el)];
+    const legRel = (th, tg, sh, ft) => [wrapTo(tg - torsoDir(th), JR.hip), wrapTo(sh - tg, JR.kn), wrapTo(ft - sh, JR.an)];
+
+    // ---------- terrain (for the safety push-out and the checker) ----------
+    // returns a list of solid axis-aligned rects [x0, y0, x1, y1] (y down) for the move's terrain
+    function terrain(ctx) {
+      const BIG = 1e5, r = ctx.rise, d = ctx.depth, fr = ctx.farRise;
+      if (ctx.terrain === 'flat') return [[-BIG, 0, BIG, BIG]];
+      if (ctx.terrain === 'edge') return [[-BIG, 0, 0, BIG], [0, r, BIG, BIG]];
+      return [[0, 0, d, BIG], [-BIG, r, 0, BIG], [d, fr, BIG, BIG]];
+    }
+    // push a circle (x, y, rad) out of the solids by the smallest move (a few passes)
+    function pushOut(x, y, rad, rects) {
+      for (let pass = 0; pass < 3; pass++) {
+        let moved = false;
+        for (const [x0, y0, x1, y1] of rects) {
+          const cx = clamp(x, x0, x1), cy = clamp(y, y0, y1);
+          const inside = x > x0 && x < x1 && y > y0 && y < y1;
+          if (inside) {
+            const dl = x - x0, dr = x1 - x, dt = y - y0, db = y1 - y, m = Math.min(dl, dr, dt, db);
+            if (m === dt) y = y0 - rad; else if (m === dl) x = x0 - rad; else if (m === dr) x = x1 + rad; else y = y1 + rad;
+            moved = true;
+          } else {
+            const dx = x - cx, dy = y - cy, dd = Math.hypot(dx, dy);
+            if (dd < rad - 1e-9) { x = cx + dx / (dd || 1) * rad; y = cy + dy / (dd || 1) * rad; moved = true; }
+          }
+        }
+        if (!moved) break;
+      }
+      return [x, y];
+    }
+    // signed clearance of a circle against the solids (negative = overlap)
+    function clearance(x, y, rad, rects) {
+      let best = Infinity;
+      for (const [x0, y0, x1, y1] of rects) {
+        const inside = x > x0 && x < x1 && y > y0 && y < y1;
+        if (inside) best = Math.min(best, -Math.min(x - x0, x1 - x, y - y0, y1 - y) - rad);
+        else { const cx = clamp(x, x0, x1), cy = clamp(y, y0, y1); best = Math.min(best, Math.hypot(x - cx, y - cy) - rad); }
+      }
+      return best;
+    }
+
+    // ---------- value tokens ----------
+    // number = frame value (x from the near face, y from the top). Strings: 'N+d' near face, 'R+d' far face (x = depth),
+    // 'S+d' the start pose's pelvis (+ d * speed factor k: distance covered at the authored speed), 'T+d' top (y 0),
+    // 'F+d' near floor (y = rise), 'G+d' far floor (y = farRise), '$name+d' a value from M.adapt().
+    // { lo, hi } = lerp over the move's rise band; { r: [rises], v: [values] } piecewise in rise; { d: [depths], v }
+    // in depth; { sp: [speeds px/s], v } in approach speed. Values inside can be tokens too.
+    function rv(v, axis, ctx) {
+      if (typeof v === 'number') return v;
+      if (typeof v === 'string') {
+        const m = /^(\$[a-zA-Z0-9]+|[NRSTFG])\s*([+-]\s*\d+(?:\.\d+)?)?$/.exec(v);
+        if (!m) throw new Error('bad token ' + v);
+        const off = m[2] ? Number(m[2].replace(/\s+/g, '')) : 0;
+        switch (m[1]) {
+          case 'N': case 'T': return off;
+          case 'R': return ctx.depth + off;
+          case 'F': return ctx.rise + off;
+          case 'G': return ctx.farRise + off;
+          case 'S': return (axis === 'y' ? ctx.startPose.y : ctx.startPose.x) + off * (axis === 'y' ? 1 : ctx.kS);
+          default: {
+            const val = ctx.vars[m[1].slice(1)];
+            if (typeof val !== 'number') throw new Error('no var ' + m[1]);
+            return val + off;
+          }
+        }
+      }
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        if ('lo' in v) return lerp(rv(v.lo, axis, ctx), rv(v.hi, axis, ctx), ctx.band);
+        const key = 'r' in v ? 'r' : 'd' in v ? 'd' : 'sp';
+        const at = key === 'r' ? ctx.rise : key === 'd' ? ctx.depth : ctx.v;
+        const xs = v[key], ys = v.v;
+        if (at <= xs[0]) return rv(ys[0], axis, ctx);
+        for (let i = 1; i < xs.length; i++) if (at <= xs[i]) {
+          const u = (at - xs[i - 1]) / (xs[i] - xs[i - 1]);
+          return lerp(rv(ys[i - 1], axis, ctx), rv(ys[i], axis, ctx), u);
+        }
+        return rv(ys[ys.length - 1], axis, ctx);
+      }
+      throw new Error('bad value ' + JSON.stringify(v));
+    }
+    const rv2 = (a, ctx) => [rv(a[0], 'x', ctx), rv(a[1], 'y', ctx)];
+
+    // ---------- keys -> resolved poses ----------
+    const LIMBS = [
+      { arm: true, pos: 'hA', abs: 'armA', rel: 'jArmA', P: 'aA', c: 'hA', pt: 10, side: 'sA' },
+      { arm: true, pos: 'hB', abs: 'armB', rel: 'jArmB', P: 'aB', c: 'hB', pt: 12, side: 'sB' },
+      { arm: false, pos: 'fA', abs: 'legA', rel: 'jLegA', P: 'lA', c: 'fA', pt: 4, side: 'kA' },
+      { arm: false, pos: 'fB', abs: 'legB', rel: 'jLegB', P: 'lB', c: 'fB', pt: 7, side: 'kB' },
+    ];
+    const SWAP_LEGS = [['fA', 'fB'], ['legA', 'legB'], ['jLegA', 'jLegB'], ['kA', 'kB']];
+    const SWAP_ARMS = [['hA', 'hB'], ['armA', 'armB'], ['jArmA', 'jArmB'], ['sA', 'sB']];
+    function swapKey(k, pairs) {
+      const o = Object.assign({}, k);
+      if (k.c) o.c = Object.assign({}, k.c);
+      for (const [a, b] of pairs) {
+        const va = k[a], vb = k[b]; delete o[a]; delete o[b];
+        if (vb !== undefined) o[a] = vb; if (va !== undefined) o[b] = va;
+        if (k.c) { delete o.c[a]; delete o.c[b]; if (k.c[b] !== undefined) o.c[a] = k.c[b]; if (k.c[a] !== undefined) o.c[b] = k.c[a]; }
+      }
+      return o;
+    }
+
+    // the start pose's contacts (feet / hands resting on a surface), from its points
+    function startContacts(pts, ctx) {
+      const rects = terrain(ctx), c = {};
+      const near = (i, r) => clearance(pts[i][0], pts[i][1], r, rects) < 2.5;
+      const surf = (x, y) => {
+        if (ctx.terrain === 'flat') return 'floor';
+        if (ctx.terrain === 'edge') return x <= 0 ? 'top' : 'floor';
+        if (x >= -1 && x <= ctx.depth + 1 && y <= 4) return 'top';
+        if (x < 0) return y >= ctx.rise - 8 ? 'floor' : 'face';
+        return y >= ctx.farRise - 8 ? 'farFloor' : 'face';
+      };
+      for (const [k, ai, ti] of [['fA', 4, 5], ['fB', 7, 8]]) if (near(ai, 4) || near(ti, 2)) c[k] = surf(pts[ti][0], pts[ti][1]);
+      for (const [k, hi] of [['hA', 10], ['hB', 12]]) if (near(hi, 3)) c[k] = surf(pts[hi][0], pts[hi][1]);
+      return c;
+    }
+
+    function resolveKey(k, ctx, prevR, i) {
+      const prev = prevR.P, P = clonePose(prev);
+      if (k.pel) { const p = k.pel === 'S' ? [ctx.startPose.x, ctx.startPose.y] : rv2(k.pel, ctx); P.x = p[0]; P.y = p[1]; }
+      const headAbs = k.head !== undefined ? rv(k.head, 'a', ctx) : prev.th + prev.nk;
+      if (k.torso !== undefined) P.th = rv(k.torso, 'a', ctx);
+      P.nk = wrapTo(headAbs - P.th, JR.nk);
+      const N = neckOf(P), c = {}, plant = {};
+      for (const L of LIMBS) {
+        const side = k[L.side] === -1 ? -1 : 1;
+        const cv = k.c && k.c[L.c];
+        let target = null;
+        if (k[L.pos] === 'S') {
+          // keep the start pose's hand / foot exactly where it is
+          const sp = ctx.startPts;
+          target = L.arm ? [sp[L.pt][0], sp[L.pt][1]] : [sp[L.pt][0], sp[L.pt][1], ang(sp[L.pt], sp[L.pt + 1])];
+          if (cv === undefined && ctx.startC[L.c]) c[L.c] = ctx.startC[L.c];
+        } else if (k[L.pos] === 'P') {
+          // keep the previous key's target (or where that key left the limb)
+          const pr = prevR.plant[L.c];
+          if (pr) target = pr.pt.slice();
+          else { const pp = points(prev); target = L.arm ? pp[L.pt].slice() : [pp[L.pt][0], pp[L.pt][1], ang(pp[L.pt], pp[L.pt + 1])]; }
+          if (cv === undefined && prevR.c[L.c]) c[L.c] = prevR.c[L.c];
+        } else if (k[L.pos] && !Array.isArray(k[L.pos]) && k[L.pos].toe) {
+          // heel raise / lower about a pinned toe: { toe: 'P' | 'S' | [x, y], ang: footDeg }
+          const tk = k[L.pos].toe;
+          let toe;
+          if (Array.isArray(tk)) toe = rv2(tk, ctx);
+          else {
+              let base;
+            if (tk === 'S') { const sp = ctx.startPts; base = [sp[L.pt][0], sp[L.pt][1], ang(sp[L.pt], sp[L.pt + 1])]; if (cv === undefined && ctx.startC[L.c]) c[L.c] = ctx.startC[L.c]; }
+            else { const pr = prevR.plant[L.c]; if (pr) base = pr.pt; else { const pp = points(prev); base = [pp[L.pt][0], pp[L.pt][1], ang(pp[L.pt], pp[L.pt + 1])]; }
+              if (cv === undefined && prevR.c[L.c]) c[L.c] = prevR.c[L.c]; }
+            toe = [base[0] + Math.cos(base[2]) * LEN.foot, base[1] + Math.sin(base[2]) * LEN.foot];
+          }
+          const fa = rv(k[L.pos].ang, 'a', ctx) * D2R;
+          target = [toe[0] - Math.cos(fa) * LEN.foot, toe[1] - Math.sin(fa) * LEN.foot, fa];
+        } else if (k[L.pos]) {
+          const t = rv2(k[L.pos], ctx);
+          target = L.arm ? t : [t[0], t[1], rv(k[L.pos][2], 'a', ctx) * D2R];
+        }
+        if (target) {
+          if (L.arm) {
+            const ik = armIK(N[0], N[1], target[0], target[1], side);
+            P[L.P] = armRel(P.th, ik.up, ik.fore);
+          } else {
+            const ik = legIK(P.x, P.y, target[0], target[1], side);
+            P[L.P] = legRel(P.th, ik.th, ik.sh, target[2]);
+          }
+        } else if (k[L.abs]) {
+          const a = k[L.abs].map(v => rv(v, 'a', ctx) * D2R);
+          P[L.P] = L.arm ? armRel(P.th, a[0], a[1]) : legRel(P.th, a[0], a[1], a[2]);
+        } else if (k[L.rel]) {
+          const a = k[L.rel].map(v => rv(v, 'a', ctx) * D2R);
+          P[L.P] = L.arm ? [wrapTo(a[0], JR.sh), wrapTo(a[1], JR.el)] : [wrapTo(a[0], JR.hip), wrapTo(a[1], JR.kn), wrapTo(a[2], JR.an)];
+        }
+        if (cv) c[L.c] = cv;
+        if (c[L.c] && target) plant[L.c] = { pt: target, side };
+        else if (c[L.c] && !target) {
+          // a contact without a target: plant where the limb ends up in this key
+          const pts = points(P);
+          plant[L.c] = { pt: L.arm ? pts[L.pt].slice() : [pts[L.pt][0], pts[L.pt][1], ang(pts[L.pt], pts[L.pt + 1])], side };
+        }
+      }
+      return { P, c, plant };
+    }
+
+    // ---------- plan: resolve a move for an obstacle / speed / start pose ----------
+    // opts: { rise, depth, farRise, speed (px/s, his |vx| at the start), start: pose | points(13), vel: [vx, vy] (start
+    //         pelvis velocity px/s), swapLegs, swapArms }
+    function plan(M, opts) {
+      if (typeof M === 'string') M = MOVES[M];
+      opts = opts || {};
+      const ref = M.ref || {};
+      const rise = opts.rise != null ? opts.rise : ref.rise, depth = opts.depth != null ? opts.depth : ref.depth;
+      const farRise = opts.farRise != null ? opts.farRise : rise;
+      const v = Math.abs(opts.speed != null ? opts.speed : (ref.speed || 0));
+      const vRef = M.vRef || ref.speed || 0;
+      const ctx = { rise, depth, farRise, v, terrain: M.terrain || 'box', vars: {} };
+      const band = M.band && M.band.rise ? M.band.rise : [rise, rise + 1];
+      ctx.band = clamp((rise - band[0]) / Math.max(1, band[1] - band[0]), 0, 1);
+      ctx.kS = vRef > 0 ? clamp(v / vRef, M.kS ? M.kS[0] : 0, M.kS ? M.kS[1] : 1.6) : 1;
+      let startPose = opts.start;
+      if (!startPose) startPose = (M.defaultStart || defaultStart)(ctx, M);
+      if (Array.isArray(startPose)) startPose = fromPoints(startPose);
+      ctx.startPose = startPose;
+      if (!opts.vel) opts = Object.assign({}, opts, { vel: [v * (M.startDir != null ? M.startDir : 1), 0] });
+      ctx.startPts = points(startPose);
+      ctx.startC = startContacts(ctx.startPts, ctx);
+      if (M.adapt) M.adapt(ctx, opts);
+      let keys = M.keys.filter(k => !k.when || ctx.vars[k.when]);
+      if (opts.swapLegs) keys = keys.map(k => swapKey(k, SWAP_LEGS));
+      if (opts.swapArms) keys = keys.map(k => swapKey(k, SWAP_ARMS));
+      const R = [{ P: startPose, c: Object.assign({}, ctx.startC), plant: {}, k: keys[0] }];
+      for (const L of LIMBS) if (R[0].c[L.c]) {
+        const sp = ctx.startPts;
+        R[0].plant[L.c] = { pt: L.arm ? sp[L.pt].slice() : [sp[L.pt][0], sp[L.pt][1], ang(sp[L.pt], sp[L.pt + 1])], side: 1 };
+      }
+      for (let i = 1; i < keys.length; i++) {
+        const r = resolveKey(keys[i], ctx, R[i - 1], i);
+        r.k = keys[i];
+        R.push(r);
+      }
+      const n = R.length;
+      // durations (ms); 'run' segments scale with vRef / v
+      const dur = [0];
+      const tsK = vRef > 0 && v > 1 ? clamp(vRef / v, M.tsClamp ? M.tsClamp[0] : 0.7, M.tsClamp ? M.tsClamp[1] : 1.6) : (M.tsIdle || 1);
+      for (let i = 1; i < n; i++) {
+        let d = keys[i].t - keys[i - 1].t;
+        if (keys[i].ts === 'run') d *= tsK;
+        dur.push(Math.max(1, d));
+      }
+      // air phases: COM ballistic between the phase's first and last key; duration from apex / vx / authored
+      const air = [];
+      for (let i = 1; i < n; i++) {
+        if (!keys[i].air || (i > 1 && keys[i - 1].air)) continue;
+        let j = i; while (j + 1 < n && keys[j + 1].air) j++;
+        const i0 = i - 1, i1 = j;
+        const cA = com(points(R[i0].P)), cB = com(points(R[i1].P));
+        const kB = keys[i1];
+        let T = 0; for (let s = i; s <= j; s++) T += dur[s];
+        T /= 1000;
+        if (kB.apex != null) {
+          const ap = rv(kB.apex, 'a', ctx);
+          if (kB.rising && cB[1] < cA[1]) {
+            // reach the end on the way UP, the apex still ap px above it (a catch while rising)
+            const H = cA[1] - cB[1], vy = Math.sqrt(2 * G * (H + ap));
+            T = (vy - Math.sqrt(Math.max(0, vy * vy - 2 * G * H))) / G;
+          } else {
+            const yA = Math.min(cA[1], cB[1]) - ap;
+            T = Math.sqrt(2 * Math.max(0, cA[1] - yA) / G) + Math.sqrt(2 * Math.max(0, cB[1] - yA) / G);
+          }
+          if (kB.slide) {
+            // keep his horizontal speed: slide the landing (and every later key) along x to where the flight takes him
+            const vx = rv(kB.vx != null ? kB.vx : 1, 'a', ctx) * Math.max(v, M.vMin || 0);
+            const want = vx * T, have = cB[0] - cA[0];
+            const sh = clamp(want - have, kB.slide[0], kB.slide[1]);
+            if (Math.abs(sh) > 0.01) {
+              for (let q = i1; q < n; q++) {
+                R[q].P.x += sh;
+                for (const kk in R[q].plant) R[q].plant[kk].pt[0] += sh;
+              }
+              cB[0] += sh;
+              if (vx > 1) T = Math.max(T, (cB[0] - cA[0]) / vx);
+            }
+          }
+        } else if (kB.vx != null) {
+          const vx = Math.max(60, rv(kB.vx, 'a', ctx) * Math.max(v, M.vMin || 0));
+          T = Math.abs(cB[0] - cA[0]) / vx;
+        }
+        T = clamp(T, (kB.tMin || 40) / 1000, (kB.tMax || 1200) / 1000);
+        let sum = 0; for (let s = i; s <= j; s++) sum += dur[s];
+        for (let s = i; s <= j; s++) dur[s] *= T * 1000 / sum;
+        const vA = [(cB[0] - cA[0]) / T, (cB[1] - cA[1]) / T - 0.5 * G * T];
+        air.push({ i0, i1, cA, cB, vA, T });
+      }
+      const T = [0]; for (let i = 1; i < n; i++) T.push(T[i - 1] + dur[i]);
+      // body channels (pelvis x, y, torso, neck): monotone cubic Hermite through all keys
+      const BODY = R.map(r => [r.P.x, r.P.y, r.P.th, r.P.nk]);
+      const mB = tangents(BODY, T, i => {
+        const k = keys[i];
+        if (i === 0) {
+          const sv = opts.vel || [0, 0];
+          return [sv[0] / 1000, sv[1] / 1000, 0, 0];
+        }
+        if (k.stop) return [0, 0, 0, 0];
+        if (k.v) return [rv(k.v[0], 'a', ctx) / 1000, rv(k.v[1], 'a', ctx) / 1000, null, null];
+        if (i === n - 1) {
+          const ev = M.end && M.end.v ? M.end.v : [0, 0];
+          return [rv(ev[0], 'a', ctx) * (M.end.vScale ? ctx.kS : 1) / 1000, ev[1] / 1000, 0, 0];
+        }
+        for (const a of air) {
+          if (i === a.i0) return [a.vA[0] / 1000, a.vA[1] / 1000, null, null];
+          if (i === a.i1) return [a.vA[0] / 1000, (a.vA[1] + G * a.T) / 1000, null, null];
+        }
+        return null;
+      });
+      // limb channels: joint angles, monotone Hermite; planted segments hold their target (IK), steps lift
+      const limbs = LIMBS.map(L => {
+        const V = R.map(r => r.P[L.P].slice());
+        const seg = [null];
+        for (let i = 1; i < n; i++) {
+          const a = R[i - 1].plant[L.c], b = R[i].plant[L.c];
+          let mode = 'free';
+          if (a && b) {
+            const same = Math.hypot(a.pt[0] - b.pt[0], a.pt[1] - b.pt[1]) < 0.6 && (L.arm || Math.abs(a.pt[2] - b.pt[2]) < 0.02);
+            mode = same ? 'hold' : 'step';
+          }
+          seg.push({ mode, a, b, ease: keys[i].e ? (keys[i].e[L.c] || keys[i].e.all || keys[i].e.limbs) : null,
+            lift: keys[i].lift && keys[i].lift[L.c] != null ? keys[i].lift[L.c] : null });
+        }
+        const m = tangents(V, T, i => {
+          const before = seg[i], after = seg[i + 1];
+          if ((before && before.mode !== 'free') || (after && after.mode !== 'free')) return V[i].map(() => 0);
+          if (i === 0) return V[i].map(() => 0);
+          return null;
+        });
+        return { L, V, m, seg };
+      });
+      const events = [];
+      for (let i = 1; i < n; i++) if (keys[i].ev) events.push({ t: T[i], ev: keys[i].ev, key: i });
+      const phases = [];
+      for (let i = 1; i < n; i++) {
+        const ph = keys[i].ph || 'move';
+        if (phases.length && phases[phases.length - 1].name === ph) phases[phases.length - 1].t1 = T[i];
+        else phases.push({ name: ph, t0: T[i - 1], t1: T[i] });
+      }
+      return { M, ctx, keys, R, T, dur, air, BODY, mB, limbs, events, phases, end: T[n - 1], rects: terrain(ctx) };
+    }
+
+    // monotone (Fritsch-Carlson style) tangents for a list of channel vectors V at times T; over(i) may return
+    // an array of overrides (null entries = computed)
+    function tangents(V, T, over) {
+      const n = V.length, nc = V[0].length, out = [];
+      for (let i = 0; i < n; i++) {
+        const o = over ? over(i) : null, m = new Array(nc);
+        for (let c = 0; c < nc; c++) {
+          if (o && o[c] != null) { m[c] = o[c]; continue; }
+          if (i === 0 || i === n - 1) { m[c] = 0; continue; }
+          const h0 = T[i] - T[i - 1], h1 = T[i + 1] - T[i];
+          const d0 = (V[i][c] - V[i - 1][c]) / h0, d1 = (V[i + 1][c] - V[i][c]) / h1;
+          if (d0 * d1 <= 0) { m[c] = 0; continue; }
+          let mm = (d0 * h1 + d1 * h0) / (h0 + h1);
+          const lim = 3 * Math.min(Math.abs(d0), Math.abs(d1));
+          if (Math.abs(mm) > lim) mm = Math.sign(mm) * lim;
+          m[c] = mm;
+        }
+        out.push(m);
+      }
+      return out;
+    }
+    function hermite(p0, p1, m0, m1, h, u) {
+      const u2 = u * u, u3 = u2 * u;
+      return (2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * h * m0 + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * h * m1;
+    }
+
+    // ---------- sample a plan at time t (ms) ----------
+    function at(pl, t) {
+      const { T, R, keys } = pl, n = T.length;
+      const done = t >= pl.end;
+      t = clamp(t, 0, pl.end);
+      let i = 1; while (i < n - 1 && T[i] < t) i++;
+      const h = Math.max(1e-6, T[i] - T[i - 1]), u = clamp((t - T[i - 1]) / h, 0, 1);
+      const B = pl.BODY.map(() => 0);
+      const P = { x: 0, y: 0, th: 0, nk: 0, aA: [0, 0], aB: [0, 0], lA: [0, 0, 0], lB: [0, 0, 0] };
+      const bodyV = pl.BODY[0].map((_, c) => hermite(pl.BODY[i - 1][c], pl.BODY[i][c], pl.mB[i - 1][c], pl.mB[i][c], h, u));
+      P.x = bodyV[0]; P.y = bodyV[1]; P.th = bodyV[2]; P.nk = bodyV[3];
+      const N = neckOf(P);
+      const contacts = { hA: null, hB: null, fA: null, fB: null };
+      const holds = [];
+      for (const Lm of pl.limbs) {
+        const { L, V, m, seg } = Lm, s = seg[i];
+        if (s.mode === 'hold' || s.mode === 'step') {
+          let tgt;
+          if (s.mode === 'hold') { tgt = s.a.pt; contacts[L.c] = R[i].c[L.c]; }
+          else {
+            const e = EASE[s.ease || 'inOut'](u);
+            const toe = q => [q[0] + Math.cos(q[2]) * LEN.foot, q[1] + Math.sin(q[2]) * LEN.foot];
+            const ta = L.arm ? null : toe(s.a.pt), tb = L.arm ? null : toe(s.b.pt);
+            if (!L.arm && Math.hypot(ta[0] - tb[0], ta[1] - tb[1]) < 1.5) {
+              // heel raise / lower: the toe stays, the foot pivots about it
+              const fa = lerp(s.a.pt[2], s.b.pt[2], e);
+              tgt = [ta[0] - Math.cos(fa) * LEN.foot, ta[1] - Math.sin(fa) * LEN.foot, fa];
+              contacts[L.c] = R[i].c[L.c];
+            } else {
+              const dist = Math.hypot(s.b.pt[0] - s.a.pt[0], s.b.pt[1] - s.a.pt[1]);
+              const lift = s.lift != null ? s.lift : clamp(3 + 0.1 * dist, 3, 12);
+              tgt = [lerp(s.a.pt[0], s.b.pt[0], e), lerp(s.a.pt[1], s.b.pt[1], e) - lift * Math.sin(PI * e)];
+              if (!L.arm) tgt.push(lerp(s.a.pt[2], s.b.pt[2], e));
+            }
+            if (u < 0.02) contacts[L.c] = R[i - 1].c[L.c]; else if (u > 0.98) contacts[L.c] = R[i].c[L.c];
+          }
+          holds.push({ L, tgt, side: s.b.side });
+        } else {
+          let val;
+          if (s.ease) { const e = EASE[s.ease](u); val = V[i - 1].map((v0, c) => lerp(v0, V[i][c], e)); }
+          else val = V[i - 1].map((v0, c) => hermite(v0, V[i][c], m[i - 1][c], m[i][c], h, u));
+          P[L.P] = L.arm ? val : ankleClamp(val);
+          if (u > 0.995 && R[i].c[L.c]) contacts[L.c] = R[i].c[L.c];
+        }
+      }
+      // held / stepping limbs: IK from the current shoulder / hip. A planted foot whose ankle would bend past the
+      // rig's limits pivots about its toe instead (the heel lifts when the knee goes far forward, drops when it can)
+      for (const H of holds) {
+        if (H.L.arm) {
+          const ik = armIK(N[0], N[1], H.tgt[0], H.tgt[1], H.side);
+          P[H.L.P] = armRel(P.th, ik.up, ik.fore);
+        } else {
+          P[H.L.P] = footIK(P, H.tgt, H.side);
+        }
+      }
+      // a free foot about to plant comes down onto its spot from above; one that just left lifts straight off it
+      for (const Lm of pl.limbs) {
+        const L = Lm.L;
+        if (L.arm || Lm.seg[i].mode !== 'free') continue;
+        const to = R[i].plant[L.c], from = R[i - 1].plant[L.c];
+        let tgt = null, w = 0;
+        const off = (c, k) => c === 'face' ? [-k, 0] : [0, -k];      // come in / leave away from the surface
+        if (to && !from) { w = EASE.smooth((u - 0.45) / 0.55); const o = off(R[i].c[L.c], 12 * (1 - w)); if (w > 0) tgt = [to.pt[0] + o[0], to.pt[1] + o[1], to.pt[2]]; }
+        else if (from && !to) {
+          const cf = R[i - 1].c[L.c];
+          if (cf === 'face') { w = 1 - EASE.smooth(u / 0.45); const o = off(cf, 10 * (1 - w)); if (w > 0) tgt = [from.pt[0] + o[0], from.pt[1] + o[1], from.pt[2]]; }
+          else {
+            // toe-off: the heel rolls up about the toe first, then the toe leaves the surface
+            w = 1 - EASE.smooth((u - 0.3) / 0.5);
+            if (w > 0) {
+              const fa = from.pt[2] + (Math.max(from.pt[2], 62 * D2R) - from.pt[2]) * EASE.smooth(u / 0.35);
+              const tx0 = from.pt[0] + Math.cos(from.pt[2]) * LEN.foot, ty0 = from.pt[1] + Math.sin(from.pt[2]) * LEN.foot - 8 * EASE.smooth((u - 0.25) / 0.5);
+              tgt = [tx0 - Math.cos(fa) * LEN.foot, ty0 - Math.sin(fa) * LEN.foot, fa];
+            }
+          }
+        }
+        if (!tgt) continue;
+        const q = points(P), ai = L.pt, fk = [q[ai][0], q[ai][1], ang(q[ai], q[ai + 1])];
+        const d = [lerp(fk[0], tgt[0], w), lerp(fk[1], tgt[1], w), fk[2] + wrapTo(tgt[2] - fk[2], -PI) * w];
+        const ik = legIK(P.x, P.y, d[0], d[1], 1);
+        P[L.P] = ankleClamp(legRel(P.th, ik.th, ik.sh, d[2]));
+      }
+      let pts = points(P);
+      // flight: keep the centre of mass on the ballistic arc
+      let inAir = null;
+      for (const a of pl.air) if (i > a.i0 && i <= a.i1) inAir = a;
+      if (inAir) {
+        const tau = (t - T[inAir.i0]) / 1000;
+        const cx = inAir.cA[0] + inAir.vA[0] * tau, cy = inAir.cA[1] + inAir.vA[1] * tau + 0.5 * G * tau * tau;
+        const c0 = com(pts), dx = cx - c0[0], dy = cy - c0[1];
+        for (const p of pts) { p[0] += dx; p[1] += dy; }
+      }
+      // safety: a free hand / foot that would end up inside the terrain is pushed out and its limb solved again
+      const fixes = [];
+      for (const Lm of pl.limbs) {
+        const L = Lm.L;
+        if (contacts[L.c]) continue;
+        const pi = L.pt, r = RIG.RAD[pi];
+        const cl = clearance(pts[pi][0], pts[pi][1], r, pl.rects);
+        if (cl < -0.5) {
+          const q = pushOut(pts[pi][0], pts[pi][1], r, pl.rects);
+          fixes.push(L.c);
+          if (L.arm) {
+            const ik = armIK(pts[1][0], pts[1][1], q[0], q[1], 1);
+            const ex = pts[1][0] + Math.cos(ik.up) * LEN.upper, ey = pts[1][1] + Math.sin(ik.up) * LEN.upper;
+            pts[pi - 1] = [ex, ey]; pts[pi] = [ex + Math.cos(ik.fore) * LEN.fore, ey + Math.sin(ik.fore) * LEN.fore];
+          } else {
+            const rel0 = ang(pts[pi], pts[pi + 1]) - ang(pts[pi - 1], pts[pi]);
+            const ik = legIK(pts[2][0], pts[2][1], q[0], q[1], 1);
+            const kx = pts[2][0] + Math.cos(ik.th) * LEN.thigh, ky = pts[2][1] + Math.sin(ik.th) * LEN.thigh;
+            const ax = kx + Math.cos(ik.sh) * LEN.shin, ay = ky + Math.sin(ik.sh) * LEN.shin;
+            const ft = ik.sh + rel0;
+            pts[pi - 1] = [kx, ky]; pts[pi] = [ax, ay]; pts[pi + 1] = [ax + Math.cos(ft) * LEN.foot, ay + Math.sin(ft) * LEN.foot];
+          }
+        }
+        // toe: turn the foot (the smaller way that clears, preferring a legal ankle) until it is out of the terrain
+        if (!L.arm) {
+          const ti = pi + 1, ft0 = ang(pts[pi], pts[ti]);
+          if (clearance(pts[ti][0], pts[ti][1], 2, pl.rects) < -0.5) {
+            const sh = ang(pts[pi - 1], pts[pi]);
+            let best = null;
+            for (let k = 1; k <= 18 && !best; k++) for (const sg of [-1, 1]) {
+              const ft = ft0 + sg * k * 5 * D2R;
+              const q = [pts[pi][0] + Math.cos(ft) * LEN.foot, pts[pi][1] + Math.sin(ft) * LEN.foot];
+              const rel = wrapTo(ft - sh, JR.an);
+              if (clearance(q[0], q[1], 2, pl.rects) >= -0.5 && rel >= ANK[0] - 0.05 && rel <= ANK[1] + 0.05) { best = q; break; }
+            }
+            if (!best) for (let k = 1; k <= 18 && !best; k++) for (const sg of [-1, 1]) {
+              const ft = ft0 + sg * k * 5 * D2R;
+              const q = [pts[pi][0] + Math.cos(ft) * LEN.foot, pts[pi][1] + Math.sin(ft) * LEN.foot];
+              if (clearance(q[0], q[1], 2, pl.rects) >= -0.5) { best = q; break; }
+            }
+            if (best) { pts[ti] = best; fixes.push(L.c + 'toe'); }
+          }
+        }
+      }
+      // phase name
+      let ph = 'start', pu = 0;
+      for (const p of pl.phases) if (t >= p.t0 && t <= p.t1) { ph = p.name; pu = (t - p.t0) / Math.max(1e-6, p.t1 - p.t0); }
+      return { t, done, phase: ph, u: pu, key: i, pts, pose: P, contacts, air: !!inAir, fixes,
+        neck: pts[1], pel: pts[2], torso: P.th, head: P.th + P.nk };
+    }
+
+    // leg joint angles for a hip at (P.x, P.y) and a planted foot target [ankleX, ankleY, footAng]; keeps the ankle
+    // inside ANK (rad) by pivoting the foot about its toe (heel up / down), so the toe never slides
+    const ANK = [-112 * D2R, -37 * D2R];
+    function footIK(P, tgt, side) {
+      const toe = [tgt[0] + Math.cos(tgt[2]) * LEN.foot, tgt[1] + Math.sin(tgt[2]) * LEN.foot];
+      let fa = tgt[2], ax = tgt[0], ay = tgt[1], ik = null;
+      for (let it = 0; it < 4; it++) {
+        ik = legIK(P.x, P.y, ax, ay, side);
+        const rel = wrapTo(fa - ik.sh, JR.an);
+        let nf = fa;
+        if (rel < ANK[0]) nf = fa + (ANK[0] - rel);          // too dorsiflexed: heel up
+        else if (rel > ANK[1] && fa > tgt[2] + 1e-6) nf = Math.max(tgt[2], fa - (rel - ANK[1]));  // undo a lift
+        if (Math.abs(nf - fa) < 1e-4) break;
+        fa = nf; ax = toe[0] - Math.cos(fa) * LEN.foot; ay = toe[1] - Math.sin(fa) * LEN.foot;
+      }
+      return legRel(P.th, ik.th, ik.sh, fa);
+    }
+    // free legs keep their ankle inside the same range
+    function ankleClamp(l) { l[2] = clamp(l[2], ANK[0], ANK[1]); return l; }
+
+    // velocities of all 13 points (px/s) by a central difference
+    function vel(pl, t) {
+      const a = at(pl, Math.max(0, t - 2)).pts, b = at(pl, Math.min(pl.end, t + 2)).pts;
+      const dt = (Math.min(pl.end, t + 2) - Math.max(0, t - 2)) / 1000 || 1;
+      return a.map((p, i) => [(b[i][0] - p[0]) / dt, (b[i][1] - p[1]) / dt]);
+    }
+    // obstacle frame -> world (game.js coordinates)
+    function toWorld(p, faceX, top, face) { return [faceX + face * p[0], -top + p[1]]; }
+    function fromWorld(p, faceX, top, face) { return [(p[0] - faceX) * face, p[1] + top]; }
+
+    // ---------- reference poses (for previews and as defaults; the engine passes the live pose) ----------
+    // all in the frame of the move; sy = the surface y under his feet
+    function standPose(x, sy, opt) {
+      opt = opt || {};
+      const P = { x, y: sy - (opt.h || 83), th: opt.th != null ? opt.th : 0.03, nk: 0, aA: [0, 0], aB: [0, 0], lA: [0, 0, 0], lB: [0, 0, 0] };
+      const pts0 = points(P);
+      const foot = (dx, k) => { const ik = legIK(P.x, P.y, x + dx, sy - 4, 1); return legRel(P.th, ik.th, ik.sh, 7 * D2R); };
+      P.lA = foot(opt.fa != null ? opt.fa : 5); P.lB = foot(opt.fb != null ? opt.fb : -6);
+      P.aA = armRel(P.th, 86 * D2R, 72 * D2R); P.aB = armRel(P.th, 93 * D2R, 78 * D2R);
+      void pts0;
+      return P;
+    }
+    // a walking pose: near foot pushing off behind, far foot flat under him, arms swinging against the legs
+    function walkPose(x, sy) {
+      const P = { x, y: sy - 81, th: 0.08, nk: -0.02, aA: [0, 0], aB: [0, 0], lA: [0, 0, 0], lB: [0, 0, 0] };
+      let ik = legIK(P.x, P.y, x - 30, sy - 11, 1); P.lA = legRel(P.th, ik.th, ik.sh, 34 * D2R);
+      ik = legIK(P.x, P.y, x + 9, sy - 4, 1); P.lB = legRel(P.th, ik.th, ik.sh, 8 * D2R);
+      P.aA = armRel(P.th, 68 * D2R, 40 * D2R); P.aB = armRel(P.th, 112 * D2R, 92 * D2R);
+      return P;
+    }
+    // a running pose (mid-stance on the far foot, near leg swinging through behind, arms pumping)
+    function runPose(x, sy) {
+      const P = { x, y: sy - 78, th: 0.3, nk: -0.1, aA: [0, 0], aB: [0, 0], lA: [0, 0, 0], lB: [0, 0, 0] };
+      P.lA = legRel(P.th, 118 * D2R, 220 * D2R, 175 * D2R);
+      const ik = legIK(P.x, P.y, x + 8, sy - 4, 1); P.lB = legRel(P.th, ik.th, ik.sh, 6 * D2R);
+      P.aA = armRel(P.th, 52 * D2R, -40 * D2R); P.aB = armRel(P.th, 128 * D2R, 48 * D2R);
+      return P;
+    }
+    function defaultStart(ctx, M) {
+      const s = M.preview || {};
+      const sy = s.sy != null ? rv(s.sy, 'y', ctx) : ctx.rise;
+      const x = s.x != null ? rv(s.x, 'x', ctx) : -60;
+      if (s.pose === 'run') return runPose(x, sy);
+      if (s.pose === 'walk') return walkPose(x, sy);
+      if (s.pose === 'hang') return plan(MOVES.jumpGrab, { rise: ctx.rise, depth: ctx.depth }).R.slice(-1)[0].P;
+      if (s.pose === 'move') return endPose(s.move, ctx);
+      return standPose(x, sy);
+    }
+    function endPose(name, ctx) {
+      const pl = plan(MOVES[name], { rise: ctx.rise, depth: ctx.depth, farRise: ctx.farRise, speed: ctx.v });
+      return at(pl, pl.end).pose;
+    }
+
+    // =====================================================================================================
+    //                                              MOVES
+    // =====================================================================================================
+    // Key fields (all optional except t):
+    //   t        ms at the move's reference speed / rise (see 'ts', 'air'); key 0 is always the live start pose
+    //   ph       phase name of the segment arriving at this key ('start' on key 0)
+    //   pel      [x, y] pelvis; torso, head: radians (absolute, from vertical, + = toward +x)
+    //   hA, hB   hand point (HA / HB) target [x, y] in the frame; 'P' = keep the previous key's, 'S' = the start pose's
+    //   fA, fB   ankle (AA / AB) target [x, y, footDeg] (footDeg = absolute ankle->toe direction); 'P' / 'S' as for hands
+    //   armA/B   [upperDeg, foreDeg] absolute;  jArmA/B [shoulderDeg, elbowFlexDeg] relative (used when no hA/hB)
+    //   legA/B   [thighDeg, shinDeg, footDeg] absolute; jLegA/B [hipDeg, kneeFlexDeg, ankleDeg] relative
+    //   sA, sB   elbow side (+1 default = anatomical), kA, kB knee side (+1 default)
+    //   c        contacts at this key: { hA: 'top'|'face'|'floor'|'farFloor', fA: ..., ... }. A limb with the same
+    //            contact and target in two consecutive keys is HELD there (planted); same contact, new target = a step
+    //   e        { hA: 'out2', ..., limbs: 'inOut' } ease of the segment arriving here for those limbs (default: spline)
+    //   lift     { fA: px } foot lift of a step segment
+    //   ts       'run' = this segment's duration scales with vRef / speed
+    //   air      segment is airborne: the COM follows a parabola (g = 1100) from the phase's first key to its last;
+    //            the last air key may set apex (COM apex px above the higher end), or vx (horizontal speed factor of
+    //            the approach speed) to derive the flight time; otherwise the authored time is kept
+    //   v        [vx, vy] pelvis velocity px/s at this key (tangent override); stop: true = at rest here
+    //   ev       event name fired at this key (for sound / dust / HUD): 'plant', 'takeoff', 'land', 'grab', ...
+    // Move fields: band (rise / depth it is for), ref (the obstacle and speed it is authored for), vRef, trigger,
+    //   start (where it may start, pelvis x in the frame), end ({ on, v: [vx, vy] }), terrain, adapt(ctx) (computes $vars)
+    const SIDE_NOTE = 'all keys use the anatomical bend (+1) for both elbows and knees unless sA/sB/kA/kB say otherwise';
+
+    // ---- shared sub-poses ----
+    // the cat hang under a top edge: near-straight arms (elbows clear of the wall), hips back, knees toward the wall,
+    // balls of the feet on the face, the near foot higher (T-anchored; below ~175 the low foot ends up on the floor)
+    const HANG = {
+      pel: [-52.4, 95.5], torso: 0.5, head: 0.1,
+      hA: [4, -3], hB: [2, -3],
+      fA: [-16, { r: [150, 175], v: ['F-30', 128] }, -35],
+      fB: [-17, { r: [150, 175], v: ['F-4', 152] }, { r: [150, 175], v: [7, -20] }],
+      c: { hA: 'top', hB: 'top', fA: 'face', fB: 'face' },
+    };
+    // standing at a 52..155 obstacle with both hands on its top (feet far enough back that the knees clear the face)
+    const BRACE_KEY = {
+      pel: [{ r: [52, 80], v: ['N-44', 'N-38'] }, { r: [52, 80, 100, 130, 155], v: ['F-70', 'F-80', 'F-82', 'F-82', 'F-83'] }],
+      torso: { r: [52, 80, 100, 130, 155], v: [0.98, 0.62, 0.36, 0.12, 0.0] },
+      head: { r: [52, 80, 100, 130, 155], v: [0.6, 0.36, 0.16, -0.06, -0.16] },
+      hA: [{ r: [52, 100, 130, 155], v: [14, 16, 18, 12] }, 'T-3'], hB: [{ r: [52, 100, 130, 155], v: [10, 12, 14, 8] }, 'T-3'],
+      fA: [{ r: [52, 80], v: ['N-34', 'N-31'] }, 'F-4', 7], fB: [{ r: [52, 80], v: ['N-46', 'N-42'] }, 'F-4', 7],
+      c: { hA: 'top', hB: 'top', fA: 'floor', fB: 'floor' },
+    };
+    // the last part of every climb onto a top: weight onto the far foot (planted on the top at x ~5), hands push off,
+    // the near leg folds up behind with its knee at the edge, then drives forward over the top and steps down beside
+    const STAND_UP = (t0, bx) => [
+      { t: t0, ph: 'drive', pel: [bx + 1, -56], torso: 0.46, head: 0.28, fB: 'P', c: { fB: 'top' },
+        armA: [20, -16], armB: [36, 0], legA: [98, 218, 178] },
+      { t: t0 + 120, ph: 'swing', pel: [bx + 8, -70], torso: 0.2, head: 0.1, fB: 'P', c: { fB: 'top' },
+        armA: [60, 30], armB: [76, 46], legA: [26, 150, 54] },
+      { t: t0 + 280, ph: 'stand', pel: [bx + 15, -83], torso: 0.04, head: 0.02, stop: true, fB: 'P',
+        fA: [bx + 27, -4, 7], c: { fA: 'top', fB: 'top' }, armA: [86, 72], armB: [93, 78], ev: 'stand' },
+    ];
+
+    const MOVES = {};
+
+    // ------------------------------------------------------------------ stepUp
+    MOVES.stepUp = {
+      name: 'stepUp', title: 'STEP UP',
+      band: { rise: [18, 52] }, ref: { rise: 40, depth: 160, speed: 200 }, vRef: 200, tsClamp: [0.55, 1.6], kS: [0.4, 1.6],
+      trigger: 'automatic: walking/running into an obstacle with rise 18..52. Start it as the near (A) foot leaves the floor ' +
+        '(toe-off) with the pelvis 60..95 px before the face (swapLegs when the far foot is the one swinging).',
+      start: { x: [-95, -60] }, end: { on: 'top', v: [200, 0], vScale: true },
+      preview: { pose: 'walk', x: -78 },
+      keys: [
+        { t: 0, ph: 'start' },
+        // swing foot rises high (hip and knee flex) so the toe passes 6 px over the corner; the stance heel peels
+        { t: 150, ph: 'lift', ts: 'run', pel: ['N-48', 'F-80'], torso: 0.12, head: 0.06,
+          fA: [-20, { r: [18, 52], v: [-10, -15] }, 30], fB: { toe: 'S', ang: 25 }, c: { fB: 'floor' },
+          armA: [92, 66], armB: [88, 56] },
+        // lead foot lands flat on the top; the trailing foot is on its toes, still pushing
+        { t: 290, ph: 'plant', ts: 'run', pel: ['N-20', 'F-82'], torso: 0.14, head: 0.06,
+          fA: [10, -4, 7], fB: { toe: 'S', ang: 48 }, c: { fA: 'top', fB: 'floor' }, armA: [108, 84], armB: [70, 36], ev: 'step' },
+        // drive up over the lead foot; the trailing foot leaves the floor and folds up to pass the edge
+        { t: 460, ph: 'drive', ts: 'run', pel: [14, { r: [18, 52], v: ['T-80', 'T-74'] }], torso: 0.1, head: 0.04,
+          fA: 'P', c: { fA: 'top' }, fB: [-4, -16, 30], armA: [86, 60], armB: [96, 70] },
+        // trailing foot lands a stride ahead: back to walking on the top
+        { t: 620, ph: 'land', ts: 'run', pel: [46, 'T-81'], torso: 0.08, head: 0.04,
+          fA: 'P', fB: [74, -4, 7], c: { fA: 'top', fB: 'top' }, armA: [70, 40], armB: [110, 90], ev: 'step' },
+      ],
+    };
+
+    // ------------------------------------------------------------------ stepDown (terrain 'edge')
+    MOVES.stepDown = {
+      name: 'stepDown', title: 'STEP DOWN', terrain: 'edge',
+      band: { rise: [18, 52] }, ref: { rise: 40, depth: 0, speed: 200 }, vRef: 200, tsClamp: [0.55, 1.6], kS: [0.4, 1.6],
+      trigger: 'automatic: walking off an edge with a drop of 18..52. Frame: origin = the edge he steps off (platform x <= 0, ' +
+        'its top y = 0; lower floor y = +rise). Start at toe-off of the near foot with the far (stance) foot\'s toe at the edge ' +
+        '(pelvis ~20..40 px before the edge).',
+      start: { x: [-40, -20] }, end: { on: 'floor', v: [200, 0], vScale: true },
+      preview: { pose: 'walk', x: -30, sy: 0 },
+      keys: [
+        { t: 0, ph: 'start' },
+        // lead leg swings out past the edge and reaches down, toes pointed; the stance leg starts to give
+        { t: 170, ph: 'reach', ts: 'run', pel: [-4, -74], torso: 0.08, head: 0.16,
+          fA: [16, { r: [18, 52], v: [-8, 14] }, 50], fB: 'S', c: { fB: 'top' }, armA: [98, 74], armB: [78, 44] },
+        // ball of the lead foot touches the lower floor; stance knee bent, its heel peeling
+        { t: 300, ph: 'touch', ts: 'run', pel: [-6, 'F-95'], torso: 0.1, head: 0.18,
+          fA: { toe: [18, 'F-2'], ang: 45 }, fB: { toe: 'S', ang: 45 }, c: { fA: 'floor', fB: 'top' },
+          armA: [90, 64], armB: [84, 52], ev: 'step' },
+        // heel down, weight onto the lower foot, a little give; the trailing foot leaves the edge folded
+        { t: 400, ph: 'absorb', ts: 'run', pel: [12, 'F-80'], torso: 0.1, head: 0.1,
+          fA: { toe: 'P', ang: 10 }, c: { fA: 'floor' }, fB: [8, { r: [18, 52], v: ['F-26', 'F-18'] }, 60], armA: [80, 52], armB: [100, 80] },
+        { t: 620, ph: 'step', ts: 'run', pel: [52, 'F-81'], torso: 0.08, head: 0.04,
+          fA: 'P', fB: [78, 'F-4', 7], c: { fA: 'floor', fB: 'floor' }, armA: [112, 90], armB: [68, 40], ev: 'step' },
+      ],
+    };
+
+    // ------------------------------------------------------------------ brace (stop at a 52..155 obstacle, hands on top)
+    MOVES.brace = {
+      name: 'brace', title: '', band: { rise: [52, 155] }, ref: { rise: 110, depth: 120, speed: 160 }, vRef: 160,
+      trigger: 'walking into an obstacle of rise 52..155 (not running fast enough for a kong): he stops at it and puts his ' +
+        'hands on the top. Start with the pelvis 60..100 px before the face. Ends in a hold; stick UP from the middle = mantle.',
+      start: { x: [-100, -60] }, end: { on: 'floor', v: [0, 0], hold: true },
+      preview: { pose: 'walk', x: -84 },
+      keys: [
+        { t: 0, ph: 'start' },
+        // last step: the near foot plants at its spot, he brakes, arms come up toward the top
+        { t: 280, ph: 'stop', ts: 'run', pel: ['N-44', 'F-80'], torso: 0.04, head: 0.04,
+          fA: [{ r: [52, 80], v: ['N-34', 'N-31'] }, 'F-4', 7], fB: 'P', c: { fA: 'floor', fB: 'floor' },
+          armA: [30, -16], armB: [40, -6] },
+        // the far foot steps up beside it and both hands land on the top
+        Object.assign({ t: 520, ph: 'hands', stop: true, ev: 'hands', e: { hA: 'out2', hB: 'out2' } }, BRACE_KEY),
+      ],
+    };
+
+    // ------------------------------------------------------------------ mantleLow (52..100)
+    MOVES.mantleLow = {
+      name: 'mantleLow', title: 'MANTLE', band: { rise: [52, 100] }, ref: { rise: 80, depth: 120, speed: 0 },
+      trigger: 'stick UP from the middle at an obstacle of rise 52..100 (braced, or walking into it within ~50 px).',
+      start: { x: [-60, -30] }, end: { on: 'top', v: [0, 0] },
+      preview: { pose: 'move', move: 'brace' },
+      keys: [
+        { t: 0, ph: 'start' },
+        Object.assign({ t: 120, ph: 'set' }, BRACE_KEY),
+        // dip: knees load, hips sink back, chest over the hands, heels up
+        { t: 270, ph: 'dip', pel: [{ r: [52, 80], v: ['N-47', 'N-41'] }, { r: [52, 80, 100], v: ['F-60', 'F-68', 'F-72'] }],
+          torso: { r: [52, 80, 100], v: [1.06, 0.72, 0.46] }, head: { r: [52, 80, 100], v: [0.66, 0.44, 0.24] },
+          hA: 'P', hB: 'P', fA: { toe: 'P', ang: 22 }, fB: { toe: 'P', ang: 22 },
+          c: { hA: 'top', hB: 'top', fA: 'floor', fB: 'floor' } },
+        // pop: legs explode (toes last), arms press, hips shoot up to the top's level
+        { t: 380, ph: 'pop', pel: [{ r: [52, 80], v: ['N-42', 'N-38'] }, { r: [52, 80, 100], v: ['T-20', 'T-4', 'T+6'] }],
+          torso: { r: [52, 80, 100], v: [1.0, 0.84, 0.7] }, head: { r: [52, 80, 100], v: [0.6, 0.5, 0.4] },
+          hA: 'P', hB: 'P', fA: { toe: 'P', ang: 66 }, fB: { toe: 'P', ang: 66 },
+          c: { hA: 'top', hB: 'top', fA: 'floor', fB: 'floor' }, ev: 'pop' },
+        // tuck: hips high and back, shoulders far over the hands; the far knee comes up the face to the corner
+        { t: 470, ph: 'tuck', pel: ['N-34', { r: [52, 80, 100], v: ['T-34', 'T-30', 'T-28'] }], torso: 1.15, head: 0.75,
+          hA: 'P', hB: 'P', legB: [45, 150, 100], legA: [100, 110, 76], c: { hA: 'top', hB: 'top' } },
+        // far foot lands on the top beside the hands; shoulders ahead of the hands, arms locked
+        { t: 560, ph: 'foot', pel: ['N-18', { r: [52, 80, 100], v: ['T-30', 'T-26', 'T-25'] }], torso: 0.98, head: 0.6,
+          hA: 'P', hB: 'P', fB: [5, -4, 7], legA: [100, 104, 72],
+          c: { hA: 'top', hB: 'top', fB: 'top' }, e: { fB: 'out2' }, ev: 'foot' },
+        ...STAND_UP(740, 5),
+      ],
+    };
+
+    // ------------------------------------------------------------------ mantleHigh (100..155)
+    MOVES.mantleHigh = {
+      name: 'mantleHigh', title: 'MANTLE', band: { rise: [100, 155] }, ref: { rise: 130, depth: 120, speed: 0 },
+      trigger: 'stick UP from the middle at an obstacle of rise 100..155 (braced, or walking into it within ~50 px).',
+      start: { x: [-60, -30] }, end: { on: 'top', v: [0, 0] },
+      preview: { pose: 'move', move: 'brace' },
+      keys: [
+        { t: 0, ph: 'start' },
+        Object.assign({ t: 120, ph: 'set' }, BRACE_KEY),
+        // dip: knees bend, arms lengthen, eyes on the top
+        { t: 280, ph: 'dip', pel: ['N-40', 'F-68'], torso: { r: [100, 130, 155], v: [0.42, 0.2, 0.06] },
+          head: { r: [100, 130, 155], v: [0.2, -0.04, -0.14] }, hA: 'P', hB: 'P', fA: { toe: 'P', ang: 22 }, fB: { toe: 'P', ang: 22 },
+          c: { hA: 'top', hB: 'top', fA: 'floor', fB: 'floor' } },
+        // jump + pull: feet leave the floor, the chest comes up past the hands, elbows go down then back (the transition)
+        { t: 440, ph: 'pull', pel: ['N-34', { r: [100, 130, 155], v: ['T+4', 'T+18', 'T+26'] }], torso: 0.34, head: 0.12,
+          hA: 'P', hB: 'P', legA: [100, 118, 84], legB: [88, 128, 80], c: { hA: 'top', hB: 'top' }, ev: 'pull' },
+        // press + tuck: arms lock out, shoulders far over the top, hips high and back; the far knee comes up the face
+        { t: 590, ph: 'tuck', pel: ['N-34', -30], torso: 1.15, head: 0.72, hA: 'P', hB: 'P',
+          legB: [45, 150, 100], legA: [100, 110, 76], c: { hA: 'top', hB: 'top' } },
+        { t: 700, ph: 'foot', pel: ['N-15', -24], torso: 1.0, head: 0.62, hA: 'P', hB: 'P', fB: [6, -4, 7],
+          legA: [100, 104, 72], c: { hA: 'top', hB: 'top', fB: 'top' }, e: { fB: 'out2' }, ev: 'foot' },
+        ...STAND_UP(900, 6),
+      ],
+    };
+
+    // ------------------------------------------------------------------ kong (monkey) vault
+    function kongAdapt(ctx) {
+      // hands go on the near third of the top (the landing slides with his speed, so the far edge is always cleared)
+      ctx.vars.plant = clamp(ctx.depth * 0.25, 12, 30);
+      ctx.vars.plantB = ctx.vars.plant - 4;
+    }
+    const KONG_IN = [
+      { t: 0, ph: 'start' },
+      // gather: a long last step into a two-foot take-off, arms drawn back, hips low
+      { t: 110, ph: 'gather', ts: 'run', pel: ['N-150', 'F-71'], torso: 0.5, head: 0.2,
+        fA: ['N-138', 'F-4', 8], fB: ['N-146', 'F-4', 8], c: { fA: 'floor', fB: 'floor' },
+        armA: [150, 100], armB: [160, 112], ev: 'plantFeet' },
+      // take-off: legs drive, toes push last, arms whip forward, the body pitches into the dive
+      { t: 190, ph: 'takeoff', pel: ['N-118', 'F-86'], torso: 0.86, head: 0.5,
+        fA: { toe: 'P', ang: 62 }, fB: { toe: 'P', ang: 62 }, c: { fA: 'floor', fB: 'floor' },
+        armA: [-24, -34], armB: [-18, -28], ev: 'takeoff' },
+      // dive: long and flat, hips rising above the shoulders, arms reaching for the top
+      { t: 280, ph: 'dive', air: true, pel: ['N-90', 'F-132'], torso: 1.5, head: 1.06,
+        legA: [176, 214, 174], legB: [182, 206, 166], armA: [14, 6], armB: [20, 12] },
+      // hands slap down a hand-width apart: body horizontal, hips above the shoulders, legs trailing high
+      { t: 340, ph: 'dive', air: true, vx: 1.0, pel: ['$plant-62', -62], torso: 1.88, head: 1.32,
+        hA: ['$plant', -3], hB: ['$plantB', -3], c: { hA: 'top', hB: 'top' },
+        legA: [166, 222, 182], legB: [174, 214, 174], ev: 'plant' },
+      // block: arms push down and back, shoulders pass over the hands and rise, knees snap to the chest between the arms
+      { t: 450, ph: 'block', pel: ['$plant-40', -38], torso: 1.25, head: 0.82, hA: 'P', hB: 'P',
+        jLegA: [38, 140, -60], jLegB: [42, 136, -62], c: { hA: 'top', hB: 'top' } },
+    ];
+    MOVES.kong = {
+      name: 'kong', title: 'KONG VAULT', band: { rise: [60, 115], depth: [16, 140] }, ref: { rise: 90, depth: 100, speed: 400 },
+      vRef: 400, vMin: 240, tsClamp: [0.8, 1.35], kS: [0.6, 1.15],
+      trigger: 'automatic: running (|vx| >= 0.6 VMAX) at an obstacle of rise 60..115 and depth <= 140. Start the move ' +
+        'when the pelvis is 150 + 0.11 * speed px before the face (~194 px at 400 px/s): the last step is part of the move.',
+      start: { x: [-215, -165] }, end: { on: 'farFloor', v: [360, 0], vScale: true },
+      preview: { pose: 'run', x: -194 },
+      adapt: kongAdapt,
+      keys: [
+        ...KONG_IN,
+        // release: the push sends him up; hands leave, heels pulled tight under the seat
+        { t: 510, ph: 'flight', air: true, pel: ['$plant+4', -48], torso: 0.78, head: 0.46,
+          jLegA: [38, 142, -62], jLegB: [42, 138, -64], armA: [20, -10], armB: [34, 0], ev: 'release' },
+        // still tucked while the feet pass the far edge, chest coming up, eyes on the landing
+        { t: 600, ph: 'flight', air: true, pel: ['R+0', -64], torso: 0.5, head: 0.3,
+          jLegA: [44, 136, -62], jLegB: [48, 132, -64], armA: [40, -6], armB: [60, 10] },
+        // past the far edge: open up, lead leg reaches for the floor, trail heel stays up under the seat
+        { t: 680, ph: 'flight', air: true, pel: ['R+30', 'G-100'], torso: 0.36, head: 0.2,
+          legA: [42, 84, 14], legB: [72, 206, 160], armA: [50, 0], armB: [110, 80] },
+        { t: 740, ph: 'flight', air: true, apex: 28, slide: [-4, 170], vx: 0.92, pel: ['R+44', 'G-80'], torso: 0.4, head: 0.22,
+          fA: ['R+62', 'G-4', 7], legB: [110, 196, 156], c: { fA: 'farFloor' }, armA: [70, 20], armB: [120, 96], ev: 'land' },
+        // absorb on the lead leg and run out: the trail leg swings through
+        { t: 820, ph: 'land', pel: ['R+70', 'G-74'], torso: 0.38, head: 0.22, fA: 'P',
+          c: { fA: 'farFloor' }, legB: [60, 140, 60], armA: [118, 50], armB: [56, -36] },
+        { t: 910, ph: 'run', pel: ['R+102', 'G-78'], torso: 0.3, head: 0.18, legA: [118, 220, 175],
+          fB: ['R+110', 'G-4', 7], c: { fB: 'farFloor' }, armA: [52, -40], armB: [128, 48] },
+      ],
+    };
+
+    // ------------------------------------------------------------------ kongUp (deep box: land on top and keep running)
+    MOVES.kongUp = {
+      name: 'kongUp', title: 'KONG UP', band: { rise: [60, 115], depth: [140, 1e5] }, ref: { rise: 90, depth: 240, speed: 400 },
+      vRef: 400, vMin: 240, tsClamp: [0.8, 1.35], kS: [0.6, 1.15],
+      trigger: 'automatic: running (|vx| >= 0.6 VMAX) at an obstacle of rise 60..115 deeper than 140. Start like the kong.',
+      start: { x: [-215, -165] }, end: { on: 'top', v: [340, 0], vScale: true },
+      preview: { pose: 'run', x: -194 },
+      adapt(ctx) { ctx.vars.plant = 14; ctx.vars.plantB = 10; },
+      keys: [
+        ...KONG_IN,
+        // short hop forward onto the top: feet come through between the hands and reach for the surface
+        { t: 520, ph: 'hop', air: true, pel: ['$plant+14', -58], torso: 0.62, head: 0.36,
+          jLegA: [56, 124, -70], jLegB: [60, 120, -70], armA: [20, -20], armB: [40, -6], ev: 'release' },
+        { t: 600, ph: 'hop', air: true, apex: 6, slide: [-4, 80], vx: 0.9, pel: ['$plant+46', -54], torso: 0.56, head: 0.3,
+          fA: ['$plant+62', -4, 7], legB: [104, 214, 170], c: { fA: 'top' }, armA: [60, 10], armB: [100, 70], ev: 'land' },
+        { t: 690, ph: 'land', pel: ['$plant+80', -70], torso: 0.42, head: 0.22, fA: 'P',
+          c: { fA: 'top' }, legB: [60, 140, 60], armA: [118, 50], armB: [56, -36] },
+        { t: 780, ph: 'run', pel: ['$plant+112', -78], torso: 0.3, head: 0.18, legA: [118, 220, 175],
+          fB: ['$plant+120', -4, 6], c: { fB: 'top' }, armA: [52, -40], armB: [128, 48] },
+      ],
+    };
+
+    // ------------------------------------------------------------------ jumpGrab -> hang
+    MOVES.jumpGrab = {
+      name: 'jumpGrab', title: 'JUMP + GRAB', band: { rise: [155, 290] }, ref: { rise: 240, depth: 200, speed: 0 },
+      vRef: 120, kS: [0, 1.5],
+      trigger: 'jump flick standing or walking (|vx| < ~150) with the pelvis within ~110 px of the face of a 155..290 ' +
+        'obstacle, when his hands can get within ~25 px of the top (reach ~195 standing + the jump rise). Ends in the hang.',
+      start: { x: [-110, -20] }, end: { on: 'hang', v: [0, 0], hold: true },
+      preview: { pose: 'stand', x: -58 },
+      keys: [
+        { t: 0, ph: 'start' },
+        // counter-movement: dip, arms swing back, eyes up on the edge
+        { t: 130, ph: 'load', pel: ['S+10', 'F-62'], torso: 0.36, head: 0.0, fA: 'P', fB: 'P',
+          c: { fA: 'floor', fB: 'floor' }, armA: [150, 112], armB: [142, 104] },
+        // push: legs and arms drive together, toes last
+        { t: 230, ph: 'push', pel: ['S+20', 'F-90'], torso: 0.12, head: -0.08,
+          fA: { toe: 'P', ang: 60 }, fB: { toe: 'P', ang: 60 }, c: { fA: 'floor', fB: 'floor' },
+          armA: [-74, -82], armB: [-68, -78], ev: 'takeoff' },
+        // flight: long body, hands come up over the edge first
+        { t: 330, ph: 'fly', air: true, pel: ['N-30', 'T+112'], torso: 0.1, head: -0.06,
+          hA: [-1, -14], hB: [-4, -12], legA: [86, 96, 60], legB: [94, 104, 66] },
+        // grab while still rising: hands hook the edge, arms long, shoulders well back from the wall
+        { t: 420, ph: 'fly', air: true, apex: 1, rising: true, pel: ['N-40.5', 'T+100.5'], torso: 0.3, head: 0.02,
+          hA: [4, -3], hB: [2, -3], c: { hA: 'top', hB: 'top' }, legA: [80, 98, 56], legB: [90, 104, 64], ev: 'grab' },
+        // the body swings under the hands: hips go back, legs hang
+        { t: 540, ph: 'swing', pel: [-49, 97], torso: 0.45, head: 0.06, hA: 'P', hB: 'P',
+          legA: [70, 102, 52], legB: [80, 106, 58], c: { hA: 'top', hB: 'top' } },
+        // catch: knees come up and the balls of the feet find the wall (cat hang)
+        Object.assign({ t: 700, ph: 'catch', stop: true, ev: 'feetOnWall', e: { fA: 'out2', fB: 'out2' } }, HANG),
+      ],
+    };
+
+    // ------------------------------------------------------------------ catLeap (running arm jump to a wall) -> hang
+    MOVES.catLeap = {
+      name: 'catLeap', title: 'CAT LEAP', band: { rise: [155, 290] }, ref: { rise: 220, depth: 200, speed: 380 },
+      vRef: 380, vMin: 200, kS: [0.5, 1.2],
+      trigger: 'running jump flick with the pelvis 100..330 px from the face of a 155..290 obstacle, when the flight can bring ' +
+        'his hands within ~25 px of the top as he reaches the wall. Ends in the hang.',
+      start: { x: [-330, -100] }, end: { on: 'hang', v: [0, 0], hold: true },
+      preview: { pose: 'run', x: -220 },
+      keys: [
+        { t: 0, ph: 'start' },
+        // one-foot take-off: far foot pushes off its toes, near knee drives up, both arms swing forward-up
+        { t: 110, ph: 'takeoff', ts: 'run', pel: ['S+36', 'F-84'], torso: 0.22, head: 0.0,
+          fB: { toe: 'P', ang: 40 }, c: { fB: 'floor' }, legA: [-6, 80, 40], armA: [-30, -50], armB: [-20, -40], ev: 'takeoff' },
+        // flight: reach long for the edge, knees come up toward the wall
+        { t: 260, ph: 'fly', air: true, pel: ['N-90', 'T+70'], torso: 0.24, head: -0.02,
+          legA: [-10, 90, 40], legB: [40, 120, 60], armA: [-42, -52], armB: [-36, -46] },
+        // contact: hands on the edge and the balls of the feet on the wall at the same instant; knees bent deep
+        // (they take the impact), shoulders back so the arms stay long
+        { t: 380, ph: 'fly', air: true, vx: 1.0, v: [90, 30], pel: [-48, 90], torso: 0.3, head: 0.06,
+          hA: [4, -3], hB: [2, -3], fA: [-16, { r: [150, 175], v: ['F-30', 128] }, -35],
+          fB: [-17, { r: [150, 175], v: ['F-4', 152] }, { r: [150, 175], v: [7, -20] }],
+          c: { hA: 'top', hB: 'top', fA: 'face', fB: 'face' }, ev: 'wallContact' },
+        // absorb: knees give, hips sink and settle into the hang
+        Object.assign({ t: 640, ph: 'settle', stop: true }, HANG),
+      ],
+    };
+
+    // ------------------------------------------------------------------ hang (hold) - sampled by hangPose()
+    MOVES.hang = {
+      name: 'hang', title: '', band: { rise: [155, 290] }, ref: { rise: 240, depth: 200 },
+      trigger: 'the end of jumpGrab / catLeap / wallRun. Hold: hangPose(t). LEFT stick UP from the middle = climbUp, DOWN = drop.',
+      end: { on: 'hang', v: [0, 0], hold: true }, preview: { pose: 'hang' },
+      keys: [{ t: 0, ph: 'start' }, Object.assign({ t: 400, ph: 'hang', stop: true }, HANG)],
+    };
+
+    // ------------------------------------------------------------------ climbUp (from the hang)
+    MOVES.climbUp = {
+      name: 'climbUp', title: 'CLIMB UP', band: { rise: [155, 330] }, ref: { rise: 240, depth: 200, speed: 0 },
+      trigger: 'hanging: LEFT stick UP from the middle.',
+      start: { x: [-60, -40] }, end: { on: 'top', v: [0, 0] },
+      preview: { pose: 'hang' },
+      keys: [
+        { t: 0, ph: 'start' },
+        // load: knees compress against the wall, hips come in
+        { t: 150, ph: 'load', pel: [-48, 96], torso: 0.44, head: 0.06, hA: 'P', hB: 'P', fA: 'P', fB: 'P',
+          c: { hA: 'top', hB: 'top', fA: 'face', fB: 'face' } },
+        // kick + pull: upper foot drives into the wall, lats fire (elbows down the wall), the lower leg kicks back
+        { t: 330, ph: 'pull', pel: [-49.5, 67.5], torso: 0.3, head: 0.0, hA: 'P', hB: 'P', fA: 'P',
+          legB: [110, 200, 160], c: { hA: 'top', hB: 'top', fA: 'face' }, ev: 'kick' },
+        // chest to the edge: elbows tucked at the ribs (the transition); the lower leg circles forward and up
+        { t: 460, ph: 'pull', pel: [-40.7, 42], torso: 0.38, head: 0.14, hA: 'P', hB: 'P',
+          legA: [92, 96, 70], legB: [70, 150, 100], c: { hA: 'top', hB: 'top' } },
+        // over: the chest goes over the edge and the arms press to lock-out; hips high and back, far knee up the face
+        { t: 640, ph: 'press', pel: [-34, -30], torso: 1.15, head: 0.7, hA: 'P', hB: 'P',
+          legA: [100, 106, 72], legB: [45, 150, 100], c: { hA: 'top', hB: 'top' }, ev: 'press' },
+        // far foot on the top beside the hands
+        { t: 760, ph: 'foot', pel: [-18, -20], torso: 1.0, head: 0.62, hA: 'P', hB: 'P', fB: [6, -4, 7],
+          legA: [100, 104, 72], c: { hA: 'top', hB: 'top', fB: 'top' }, e: { fB: 'out2' }, ev: 'foot' },
+        ...STAND_UP(960, 6),
+      ],
+    };
+
+    // ------------------------------------------------------------------ drop (from the hang)
+    MOVES.drop = {
+      name: 'drop', title: 'DROP', band: { rise: [155, 330] }, ref: { rise: 240, depth: 200, speed: 0 },
+      trigger: 'hanging: LEFT stick DOWN (y <= -0.5). He lowers to straight arms, lets go and lands facing the wall.',
+      start: { x: [-60, -40] }, end: { on: 'floor', v: [0, 0] },
+      preview: { pose: 'hang' },
+      keys: [
+        { t: 0, ph: 'start' },
+        // lower: feet peel off the wall, legs reach down, the body swings in under the hands on long arms
+        { t: 120, ph: 'lower', pel: [-40, 101], torso: 0.32, head: 0.1, hA: 'P', hB: 'P',
+          legA: [76, 104, 60], legB: [86, 104, 66], c: { hA: 'top', hB: 'top' } },
+        { t: 230, ph: 'lower', pel: [-28, 106], torso: 0.18, head: 0.1, hA: 'P', hB: 'P',
+          legA: [86, 94, 72], legB: [96, 100, 78], c: { hA: 'top', hB: 'top' } },
+        // let go: a light push off the edge, eyes down on the landing
+        { t: 300, ph: 'release', v: [-90, 0], pel: [-32, 110], torso: 0.06, head: 0.3, legA: [86, 96, 74], legB: [94, 100, 78],
+          armA: [-80, -86], armB: [-74, -82], ev: 'release' },
+        // fall: drifting back off the wall, arms come down to the front, legs ready on the balls of the feet
+        { t: 420, ph: 'fall', air: true, pel: [-46, 'F-110'], torso: 0.1, head: 0.34,
+          legA: [80, 98, 56], legB: [88, 104, 60], armA: [-40, -60], armB: [-20, -40] },
+        { t: 520, ph: 'fall', air: true, apex: 0, pel: [-58, 'F-80'], torso: 0.2, head: 0.34,
+          fA: [-50, 'F-4', 7], fB: [-62, 'F-4', 7], c: { fA: 'floor', fB: 'floor' }, armA: [60, 20], armB: [70, 34], ev: 'land' },
+        // absorb: deep knees, chest over the knees, arms forward-down (precision landing); deeper after a longer fall
+        { t: 650, ph: 'absorb', pel: [-62, { r: [155, 240, 330], v: ['F-70', 'F-54', 'F-46'] }], torso: 0.55, head: 0.4,
+          fA: 'P', fB: 'P', c: { fA: 'floor', fB: 'floor' }, armA: [80, 50], armB: [86, 60] },
+        { t: 1000, ph: 'stand', pel: [-56, 'F-83'], torso: 0.04, head: 0.02, stop: true,
+          fA: 'P', fB: 'P', c: { fA: 'floor', fB: 'floor' }, armA: [86, 72], armB: [93, 78] },
+      ],
+    };
+
+    // ------------------------------------------------------------------ precision onto a thin wall
+    MOVES.precision = {
+      name: 'precision', title: 'PRECISION', band: { rise: [70, 150], depth: [8, 24] }, ref: { rise: 100, depth: 16, speed: 0 },
+      vRef: 200, kS: [0, 1.4],
+      trigger: 'jump flick with the pelvis within ~130 px of a THIN wall (depth <= 24, rise 70..150) and no sideways push. ' +
+        'Lands with the balls of both feet on the top, then hold balance (balancePose).',
+      start: { x: [-130, -40] }, end: { on: 'top', v: [0, 0], hold: true },
+      preview: { pose: 'stand', x: -100 },
+      adapt(ctx) { ctx.vars.toe = clamp(ctx.depth * 0.5 + 3, 5, ctx.depth - 2); },
+      keys: [
+        { t: 0, ph: 'start' },
+        // load: hips back and down, arms swing back hard, eyes on the target
+        { t: 160, ph: 'load', pel: ['S+4', 'F-58'], torso: 0.56, head: 0.3, fA: 'P', fB: 'P',
+          c: { fA: 'floor', fB: 'floor' }, armA: [160, 122], armB: [154, 116] },
+        // push: arms swing through to the front, hips extend, toes last
+        { t: 260, ph: 'push', pel: ['S+16', 'F-90'], torso: 0.28, head: 0.16,
+          fA: { toe: 'P', ang: 62 }, fB: { toe: 'P', ang: 62 }, c: { fA: 'floor', fB: 'floor' },
+          armA: [-40, -52], armB: [-34, -46], ev: 'takeoff' },
+        // flight: knees come up so the feet clear the edge, arms forward for the stick
+        { t: 420, ph: 'fly', air: true, pel: ['N-40', -72], torso: 0.32, head: 0.24,
+          jLegA: [60, 128, -76], jLegB: [64, 124, -78], armA: [-14, -30], armB: [-6, -22] },
+        // land: balls of both feet on the top, heels hanging off, knees and hips fold, arms forward (counterweight)
+        { t: 560, ph: 'fly', air: true, apex: 12, pel: ['N-10', -58], torso: 0.58, head: 0.36,
+          fA: { toe: ['$toe', -2], ang: -10 }, fB: { toe: ['$toe-2', -2], ang: -10 }, c: { fA: 'top', fB: 'top' },
+          armA: [-4, -18], armB: [4, -10], ev: 'land' },
+        { t: 680, ph: 'absorb', pel: ['N-12', -50], torso: 0.7, head: 0.42, fA: 'P', fB: 'P',
+          c: { fA: 'top', fB: 'top' }, armA: [6, -10], armB: [14, -2] },
+        // stick it: rise to a balanced crouch, near arm forward, far arm back (balance)
+        { t: 980, ph: 'balance', pel: ['N-7', -70], torso: 0.3, head: 0.12, stop: true, fA: 'P', fB: 'P',
+          c: { fA: 'top', fB: 'top' }, armA: [-6, -26], armB: [176, 156], ev: 'stuck' },
+      ],
+    };
+
+    // ------------------------------------------------------------------ vaultOver (speed vault over a thin wall)
+    MOVES.vaultOver = {
+      name: 'vaultOver', title: 'SPEED VAULT', band: { rise: [70, 150], depth: [8, 24] }, ref: { rise: 100, depth: 16, speed: 120 },
+      vRef: 200, kS: [0, 1.5],
+      trigger: 'jump flick + sideways push toward the wall (read().jump.side) within ~130 px of a THIN wall. The knees tuck ' +
+        'past the top, the legs shoot out over it while the near hand plants behind the hips and pushes; lands on the far side.',
+      start: { x: [-130, -40] }, end: { on: 'farFloor', v: [220, 0] },
+      preview: { pose: 'walk', x: -96 },
+      adapt(ctx) { ctx.vars.hand = clamp(ctx.depth * 0.5, 4, ctx.depth - 3); },
+      keys: [
+        { t: 0, ph: 'start' },
+        { t: 140, ph: 'load', pel: ['S+10', 'F-64'], torso: 0.44, head: 0.2, fA: 'P', fB: 'P',
+          c: { fA: 'floor', fB: 'floor' }, armA: [150, 110], armB: [144, 104] },
+        // take-off: legs drive, near arm swings toward the top, far arm up, the body starts to sit back
+        { t: 240, ph: 'takeoff', pel: ['S+24', 'F-90'], torso: 0.1, head: 0.1,
+          fA: { toe: 'P', ang: 62 }, fB: { toe: 'P', ang: 62 }, c: { fA: 'floor', fB: 'floor' },
+          armA: [-20, -30], armB: [-50, -66], ev: 'takeoff' },
+        // knees up tight while the feet pass the top
+        { t: 340, ph: 'tuck', air: true, pel: ['N-30', -24], torso: 0.04, head: 0.04,
+          jLegA: [48, 136, -60], jLegB: [52, 132, -62], armA: [40, 20], armB: [-70, -84] },
+        // over: hips above the wall, legs shoot out long over the far side, he sits back
+        { t: 420, ph: 'over', air: true, pel: ['R+0', -24], torso: -0.3, head: -0.04,
+          legA: [-6, 2, -36], legB: [2, 10, -30], armA: [64, 40], armB: [-100, -116] },
+        // near hand plants on the top behind the hips, arm straight
+        { t: 470, ph: 'over', air: true, apex: 30, pel: ['R+2', -6], torso: -0.3, head: -0.04,
+          hA: ['$hand', -3], c: { hA: 'top' }, legA: [10, 24, -20], legB: [16, 30, -14], armB: [-70, -90], ev: 'plant' },
+        // push off the top: torso comes upright, legs drop toward the far floor
+        { t: 560, ph: 'push', pel: ['R+14', 2], torso: -0.1, head: 0.04, hA: 'P',
+          legA: [48, 60, 0], legB: [58, 76, 10], c: { hA: 'top' }, armB: [-30, -50] },
+        { t: 660, ph: 'drop', air: true, pel: ['R+52', 'G-90'], torso: 0.16, head: 0.14,
+          legA: [70, 90, 20], legB: [84, 104, 30], armA: [60, 10], armB: [10, -30], ev: 'release' },
+        { t: 760, ph: 'drop', air: true, apex: 0, pel: ['R+66', 'G-80'], torso: 0.24, head: 0.18,
+          fA: ['R+76', 'G-4', 10], fB: ['R+64', 'G-4', 10], c: { fA: 'farFloor', fB: 'farFloor' },
+          armA: [50, 0], armB: [30, -10], ev: 'land' },
+        { t: 880, ph: 'land', pel: ['R+76', 'G-66'], torso: 0.42, head: 0.28, fA: 'P', fB: 'P',
+          c: { fA: 'farFloor', fB: 'farFloor' }, armA: [40, -6], armB: [60, 10] },
+        { t: 1040, ph: 'run', pel: ['R+98', 'G-80'], torso: 0.2, head: 0.1, fA: 'P',
+          c: { fA: 'farFloor' }, legB: [70, 140, 60], armA: [110, 80], armB: [60, 20] },
+      ],
+    };
+
+    // ------------------------------------------------------------------ roll (parkour roll after a big drop; 'flat')
+    // Seen from the side a parkour (shoulder) roll reads as a forward roll. The rig has a straight 56 px trunk and the
+    // head always points past the neck, so the head would go into the floor if the shoulders touched while inverted:
+    // the hands take the weight while the hips go over (neck ~30 px up), the upper back lands as the trunk passes
+    // ~250 deg (head tucked = up), he rocks along the back onto the seat, plants the feet and drives up running.
+    MOVES.roll = {
+      name: 'roll', title: 'ROLL', terrain: 'flat', band: { rise: [0, 1] }, ref: { rise: 0, depth: 0, speed: 320 },
+      vRef: 320, tsClamp: [0.75, 1.4], kS: [0.5, 1.3],
+      trigger: 'landing from a drop of more than ~170 px while moving (|vx| >= ~100): instead of the hard landing. Frame: ' +
+        'origin = where the feet touch down, y = 0 on the landing surface. Start it ~60 ms before touchdown.',
+      start: { x: [-30, 0] }, end: { on: 'floor', v: [300, 0], vScale: true },
+      preview: { pose: 'air' },
+      defaultStart(ctx) {
+        // falling, legs reaching for the floor, ~ 60 ms before touchdown
+        const P = { x: -22, y: -100, th: 0.24, nk: 0.06, aA: [0, 0], aB: [0, 0], lA: [0, 0, 0], lB: [0, 0, 0] };
+        P.lA = legRel(P.th, 64 * D2R, 104 * D2R, 40 * D2R); P.lB = legRel(P.th, 76 * D2R, 116 * D2R, 50 * D2R);
+        P.aA = armRel(P.th, -20 * D2R, -40 * D2R); P.aB = armRel(P.th, 0, -20 * D2R);
+        return P;
+      },
+      keys: [
+        { t: 0, ph: 'start' },
+        { t: 60, ph: 'touch', pel: [-4, -72], torso: 0.4, head: 0.3, fA: [6, -9, 26], fB: [-4, -9, 26],
+          c: { fA: 'floor', fB: 'floor' }, armA: [-10, -30], armB: [10, -10], ev: 'land' },
+        // absorb and dive: hips sink, chest goes over the knees, arms reach for the floor ahead
+        { t: 160, ph: 'dive', ts: 'run', pel: [14, -42], torso: 1.15, head: 0.85, fA: { toe: 'P', ang: 40 }, fB: { toe: 'P', ang: 40 },
+          c: { fA: 'floor', fB: 'floor' }, armA: [56, 30], armB: [62, 40] },
+        // hands land under the shoulders, feet push off
+        { t: 230, ph: 'hands', ts: 'run', pel: [26, -46], torso: 1.6, head: 1.12, hA: [66, -3], hB: [60, -3],
+          fA: { toe: 'P', ang: 70 }, fB: { toe: 'P', ang: 70 }, c: { hA: 'floor', hB: 'floor', fA: 'floor', fB: 'floor' }, ev: 'hands' },
+        // over: arms bend and take the weight, chin tucked to the chest, hips go up and over, knees to the chest
+        { t: 300, ph: 'over', ts: 'run', pel: [32.3, -69.4], torso: 2.3, head: 2.85, hA: 'P', hB: 'P',
+          jLegA: [40, 140, -60], jLegB: [44, 136, -62], c: { hA: 'floor', hB: 'floor' } },
+        { t: 370, ph: 'over', ts: 'run', pel: [76, -88], torso: PI, head: PI + 0.55, hA: 'P', hB: 'P',
+          jLegA: [36, 142, -60], jLegB: [40, 138, -62], c: { hA: 'floor', hB: 'floor' } },
+        { t: 410, ph: 'over', ts: 'run', pel: [110, -67.9], torso: 3.75, head: 4.35, hA: 'P', hB: 'P',
+          jLegA: [38, 142, -60], jLegB: [42, 138, -62], c: { hA: 'floor', hB: 'floor' } },
+        // upper back lands (head tucked = up), hands come off
+        { t: 450, ph: 'back', ts: 'run', pel: [131.3, -32.4], torso: 4.3, head: 4.9,
+          jLegA: [40, 140, -60], jLegB: [44, 136, -62], armA: [-20, -40], armB: [0, -20], ev: 'back' },
+        { t: 510, ph: 'back', ts: 'run', pel: [134, -9], torso: 3 * PI / 2, head: 3 * PI / 2 + 0.58,
+          jLegA: [42, 138, -60], jLegB: [46, 134, -62], armA: [-40, -60], armB: [-20, -40] },
+        // rock onto the seat: feet plant under the hips, arms reach for the knees
+        { t: 580, ph: 'seat', ts: 'run', pel: [152, -9], torso: 5.6, head: 5.9, fA: [186, -4, 7], fB: [180, -4, 7],
+          c: { fA: 'floor', fB: 'floor' }, armA: [-10, -30], armB: [4, -16], ev: 'feet' },
+        // up: hips leave the floor over the feet, chest forward
+        { t: 660, ph: 'up', ts: 'run', pel: [176, -40], torso: TAU + 0.75, head: TAU + 0.5, fA: 'P', fB: 'P',
+          c: { fA: 'floor', fB: 'floor' }, armA: [20, -20], armB: [40, -6] },
+        { t: 800, ph: 'run', ts: 'run', pel: [208, -76], torso: TAU + 0.32, head: TAU + 0.2, fA: 'P',
+          c: { fA: 'floor' }, legB: [60, 140, 60], armA: [118, 50], armB: [56, -36] },
+      ],
+    };
+
+    // ------------------------------------------------------------------ wallRun (run up a high wall, grab) -> hang
+    MOVES.wallRun = {
+      name: 'wallRun', title: 'WALL RUN', band: { rise: [200, 330] }, ref: { rise: 300, depth: 200, speed: 400 },
+      vRef: 400, vMin: 220, kS: [0.6, 1.15], tsClamp: [0.8, 1.4],
+      trigger: 'running (|vx| >= ~0.55 VMAX) jump flick with the pelvis 110..160 px from the face of a 200..330 wall ' +
+        '(the only way up 290..330; below ~200 use jumpGrab / catLeap). One step on the wall (two above ~270), then grab.',
+      start: { x: [-160, -110] }, end: { on: 'hang', v: [0, 0], hold: true },
+      adapt(ctx) { ctx.vars.two = ctx.rise > 270 ? 1 : 0; },
+      preview: { pose: 'run', x: -130 },
+      keys: [
+        { t: 0, ph: 'start' },
+        // last ground step about a stride from the wall: far foot pushes off its toes, near knee drives at the wall
+        { t: 90, ph: 'takeoff', ts: 'run', pel: ['S+36', 'F-86'], torso: 0.1, head: -0.06,
+          fB: { toe: 'P', ang: 40 }, c: { fB: 'floor' }, legA: [10, 90, 40], armA: [-30, -50], armB: [100, 60], ev: 'takeoff' },
+        // first wall step: ball of the near foot on the wall about hip-high, body upright (does not lean in)
+        { t: 200, ph: 'wallStep', air: true, vx: 0.85, pel: ['N-52', 'F-104'], torso: 0.0, head: -0.2,
+          fA: [-15, 'F-80', -36], c: { fA: 'face' }, legB: [100, 170, 130], armA: [-50, -60], armB: [-60, -70], ev: 'wallStep' },
+        // drive up off that foot: knee extends, the other knee and both arms drive up
+        { t: 300, ph: 'push', pel: ['N-48', { r: [200, 270, 271], v: ['F-100', 'F-150', 'F-148'] }], torso: -0.04, head: -0.24,
+          fA: 'P', c: { fA: 'face' }, legB: [20, 110, 50], armA: [-84, -88], armB: [-80, -86] },
+        // high walls: a second, quicker step on the way up
+        { t: 370, when: 'two', ph: 'wallStep', air: true, apex: 50, rising: true, pel: ['N-52', 'F-160'], torso: -0.02, head: -0.22,
+          fB: [-15, 'F-136', -34], c: { fB: 'face' }, legA: [90, 150, 100], armA: [-84, -90], armB: [-80, -88], ev: 'wallStep' },
+        { t: 450, when: 'two', ph: 'push', pel: ['N-47', 'F-194'], torso: 0.0, head: -0.22, fB: 'P', c: { fB: 'face' },
+          legA: [60, 120, 70], armA: [-86, -90], armB: [-82, -88] },
+        // reach the edge at the top of the run, shoulders back (elbows clear of the wall)
+        { t: 540, ph: 'grab', air: true, apex: 3, rising: true, v: [-50, 20], pel: ['N-42', 'T+100.5'], torso: 0.3, head: 0.02,
+          hA: [4, -3], hB: [2, -3], c: { hA: 'top', hB: 'top' }, legA: [80, 98, 56], legB: [90, 104, 64], ev: 'grab' },
+        { t: 660, ph: 'swing', pel: [-49, 97], torso: 0.45, head: 0.06, hA: 'P', hB: 'P',
+          legA: [70, 102, 52], legB: [80, 106, 58], c: { hA: 'top', hB: 'top' } },
+        Object.assign({ t: 820, ph: 'catch', stop: true, ev: 'feetOnWall', e: { fA: 'out2', fB: 'out2' } }, HANG),
+      ],
+    };
+
+    // ------------------------------------------------------------------ balance (hold on a thin wall top)
+    MOVES.balance = {
+      name: 'balance', title: '', band: { rise: [70, 150], depth: [8, 24] }, ref: { rise: 100, depth: 16 },
+      trigger: 'the end of precision (or of a mantle onto a thin wall). Hold: balancePose(t, tilt).',
+      end: { on: 'top', hold: true }, preview: { pose: 'move', move: 'precision' },
+      keys: [{ t: 0, ph: 'start' }, { t: 300, ph: 'balance', stop: true, fA: 'P', fB: 'P', c: { fA: 'top', fB: 'top' } }],
+    };
+
+    // ---------- hold poses ----------
+    // the cat hang with a slow breath / sway; t in ms, rise / depth of the wall
+    function hangPose(t, o) {
+      o = o || {};
+      const pl = plan(MOVES.hang, { rise: o.rise || 240, depth: o.depth || 200 });
+      const P = clonePose(pl.R[pl.R.length - 1].P);
+      const s = Math.sin(t / 1000 * 2 * PI * 0.45), c = Math.cos(t / 1000 * 2 * PI * 0.45);
+      P.x += 1.5 * s; P.y += 1.2 * c; P.th += 0.02 * s; P.nk += 0.03 * c;
+      const N = neckOf(P);
+      for (const [hk, Pk] of [['hA', 'aA'], ['hB', 'aB']]) {
+        const tg = pl.R[pl.R.length - 1].plant[hk].pt, ik = armIK(N[0], N[1], tg[0], tg[1], 1);
+        P[Pk] = armRel(P.th, ik.up, ik.fore);
+      }
+      for (const [fk, Pk] of [['fA', 'lA'], ['fB', 'lB']]) {
+        const tg = pl.R[pl.R.length - 1].plant[fk].pt, ik = legIK(P.x, P.y, tg[0], tg[1], 1);
+        P[Pk] = legRel(P.th, ik.th, ik.sh, tg[2]);
+      }
+      return { pose: P, pts: points(P), contacts: { hA: 'top', hB: 'top', fA: 'face', fB: 'face' } };
+    }
+    // standing on a thin wall top; tilt -1..1 (+ = toward +x: the stick lean plus a wobble the engine adds);
+    // the body pivots about the balls of the feet, hips go the other way, arms counter-swing (near arm forward /
+    // far arm back, like a tightrope walker seen from the side). |tilt| > 0.85 = past saving: step / drop off.
+    function balancePose(t, tilt, o) {
+      o = o || {};
+      const depth = o.depth || 16, rise = o.rise || 100;
+      const toe = clamp(depth * 0.5 + 3, 6, depth - 3);
+      const w = Math.sin(t / 1000 * 2 * PI * 0.7) * 0.06 + Math.sin(t / 1000 * 2 * PI * 1.9) * 0.025;
+      const k = clamp(tilt + w, -1, 1);
+      const lean = 0.26 * k;
+      const P = { x: toe - 14 - 10 * k, y: -76 + 6 * Math.abs(k), th: 0.12 + lean * 1.6, nk: -0.08 - lean, aA: [0, 0], aB: [0, 0], lA: [0, 0, 0], lB: [0, 0, 0] };
+      P.aA = armRel(P.th, (-12 + 40 * k) * D2R, (-30 + 30 * k) * D2R);
+      P.aB = armRel(P.th, (192 + 40 * k) * D2R, (206 + 30 * k) * D2R);
+      for (const [Pk, dx] of [['lA', 0], ['lB', -2]]) {
+        const ax = toe - 15.8 + dx, ay = 0.8;
+        const ik = legIK(P.x, P.y, ax, ay, 1);
+        P[Pk] = legRel(P.th, ik.th, ik.sh, -10 * D2R);
+      }
+      void rise;
+      return { pose: P, pts: points(P), contacts: { fA: 'top', fB: 'top' }, fall: Math.abs(k) > 0.85 ? Math.sign(k) : 0 };
+    }
+
+    // ---------- convenience ----------
+    // sample a move by name at time t (ms) for an obstacle: builds and caches the plan
+    const cache = new Map();
+    function sample(name, tMs, opts) {
+      const key = name + JSON.stringify(opts || {});
+      let pl = cache.get(key);
+      if (!pl) { pl = plan(MOVES[name], opts || {}); if (cache.size > 64) cache.clear(); cache.set(key, pl); }
+      return at(pl, tMs);
+    }
+    function duration(name, opts) { return plan(MOVES[name], opts || {}).end; }
+
+    return { RIG, IDX, LEN, MOVES, EASE, SIDE_NOTE, plan, at, vel, sample, duration, points, fromPoints, com, armIK, legIK,
+      toWorld, fromWorld, standPose, walkPose, runPose, hangPose, balancePose, clearance, terrain, rv,
+      _: { armRel, legRel, neckOf, clonePose, wrapTo, JR } };
+  })();
+  // ---- end PkPose ----
+
+  // ---------- terrain (v5): walls, edges ----------
+  const STOP_GAP = 30;       // his hips stop this far from a face he can't step onto (toes ~6 px off it)
+  const BRAKE = 900;         // px/s^2 he slows at for one
+  // the nearest face ahead (the way dir points) that he can't step onto, within range px of his hips
+  function faceAhead(dir, range) {
+    let best = null;
+    for (const o of obstacles()) {
+      const fx = dir > 0 ? o.x0 : o.x1, d = (fx - px[PELV]) * dir;
+      if (d < -6 || d > range || o.top - supS <= STEP_MAX) continue;
+      if (dir > 0 ? o.x1 < px[PELV] : o.x0 > px[PELV]) continue;
+      if (!best || d < best.dist) best = { o, x: fx, dist: d, top: o.top, rise: o.top - supS, dir, depth: o.x1 - o.x0 };
+    }
+    return best;
+  }
+  function wallBrake(on) {
+    wallAt = null;
+    if (!on || !obstacles().length) return;
+    const dir = Math.abs(vCmd) > 1 ? sgn(vCmd) : des ? sgn(des) : face;
+    const w = faceAhead(dir, 260);
+    if (!w) return;
+    wallAt = w;
+    if (kongable(w)) return;           // running at a box he can vault: the kong takes it
+    const room = Math.max(0, w.dist - STOP_GAP);
+    const vMax = Math.min(Math.sqrt(2 * BRAKE * room), 5 * room);
+    if (Math.abs(vCmd) > vMax && sgn(vCmd) === dir) vCmd = dir * vMax;
+  }
+  // Walking (or running) out over a drop deeper than a step: the v3 flight from here, no take-off push
+  // running fast enough at a box he can monkey-vault (no brake: the kong takes it)
+  function kongable(w) {
+    return mode === 'walk' && Math.abs(vAct) >= KONG_V && Math.abs(vCmd) >= 0.9 * KONG_V && w.rise >= KONG_MIN && w.rise <= KONG_MAX &&
+      w.o.kind !== 'ledge' && w.dist < 400;
+  }
+
+  // ---------- parkour moves (v5) ----------
+  // A move is the motion design's plan (PkPose.plan) for one obstacle, made from his live pose and speed when it
+  // starts, sampled every physics step (PkPose.at) into muscle targets in its obstacle frame (x along his facing from
+  // the obstacle's near face, y down from its top). The hips are held on the path by strong springs and the limbs
+  // follow theirs, planted hands and feet held where they were put, the world keeping everything out of the blocks.
+  // Holds: brace (hands on a wall's top), hang (from an edge), balance (on a thin wall's top).
+  const PK_KP = 2600, PK_KD = 100;       // hips on the path
+  const PK_LIMB = 1.8, PK_LIMBD = 1.35;  // the limbs: this much stronger than on foot (fast, big motions)
+  let pkWarned = false;
+  // the obstacle frame of a block: x along his facing from its near face, y down from its top (or from a surface)
+  function pkFrameOf(o, dir) { return { fx: dir > 0 ? o.x0 : o.x1, top: o.top, o }; }
+  // the obstacle he would be climbing, as World.ahead sees it: the nearest face ahead that rises from his surface
+  function faceInfo(dir, range, from) {
+    let best = null, bd = 0;
+    for (const o of obstacles()) {
+      const d = ((dir > 0 ? o.x0 : o.x1) - px[PELV]) * dir;
+      if (d < -8 || d > range || o.top - from <= STEP_MAX || (dir > 0 ? o.x1 <= px[PELV] : o.x0 >= px[PELV])) continue;
+      if (!best || d < bd) { best = o; bd = d; }
+    }
+    if (!best) return null;
+    // what is beyond its far face (the floor, a lower roof, a higher wall...) as a rise below its top
+    const farX = dir > 0 ? best.x1 : best.x0, gFar = groundAt(farX + dir * 70, 50);
+    return { o: best, dist: bd, rise: best.top - from, depth: best.x1 - best.x0, farRise: Math.max(0, best.top - gFar), thin: best.x1 - best.x0 <= THIN_D };
+  }
+  function pkBegin(name, frame, opts) {
+    const M = typeof name === 'object' ? name : PkPose.MOVES[name];
+    if (!M) return false;
+    name = M.name || name;
+    const start = [];
+    for (let i = 0; i < N; i++) start.push([(px[i] - frame.fx) * face, py[i] + frame.top]);
+    const vel = [(px[PELV] - ox[PELV]) / DT * face, (py[PELV] - oy[PELV]) / DT];
+    let pl;
+    try { pl = PkPose.plan(M, Object.assign({ start, vel, speed: Math.abs(vAct) }, opts)); }
+    catch (e) { if (!pkWarned) { pkWarned = true; console.warn('parkour move ' + name + ' failed', e); } return false; }
+    pk = { name, pl, t: 0, fx: frame.fx, top: frame.top, face, o: frame.o || null, rise: opts.rise, depth: opts.depth,
+      farRise: opts.farRise !== undefined ? opts.farRise : opts.rise, from: supS, phase: 'start', hold: null, contacts: {},
+      off: 0, offT: 0, ground: undefined, on: frame.o ? frame.o.id : null, camH: undefined, done: false, ev: 0 };
+    // out of the gait / flight
+    jst = 0; jT = 0; jQueue = 0; landC = 0; landHold = 0; hardT = 0; landJudgeT = 0; stopState = 0; stopT = 0; skidAmt = 0;
+    stumbleAmt = 0; catchT = 0; catchCount = 0; blendT = 0; stepMv = null; overT = 0; tuck = 0; reach = 0;
+    phase = 'up'; strength = 1;
+    pkSample(0);
+    for (let i = 0; i < N; i++) { ptx[i] = tx[i]; pty[i] = ty[i]; }
+    return true;
+  }
+  // frame points -> world targets
+  function pkPut(pts) { for (let i = 0; i < N; i++) { tx[i] = pk.fx + pk.face * pts[i][0]; ty[i] = -pk.top + pts[i][1]; } }
+  function pkSample(tMs) {
+    let s;
+    if (pk.hold === 'hang') s = PkPose.hangPose(tMs - pk.holdT, { rise: pk.rise, depth: pk.depth });
+    else if (pk.hold === 'balance') s = PkPose.balancePose(tMs - pk.holdT, pk.tilt || 0, { rise: pk.rise, depth: pk.depth });
+    else if (pk.hold === 'brace') {
+      // hands on the top, breathing; the hips sway a touch
+      const b = Math.sin((tMs - pk.holdT) / 1000 * TAU * 0.3);
+      s = { pts: pk.holdPts.map((p, i) => i === NECK || i === HEAD ? [p[0], p[1] + 0.8 * b] : p), contacts: pk.contacts, phase: 'hold' };
+    } else s = PkPose.at(pk.pl, tMs);
+    let pts = s.pts;
+    if (pk.holdFrom && pk.hold) {
+      // into a hold: from where the move left him
+      const k = smooth((tMs - pk.holdT) / 260);
+      if (k >= 1) pk.holdFrom = null;
+      else pts = pts.map((p, i) => [lerp(pk.holdFrom[i][0], p[0], k), lerp(pk.holdFrom[i][1], p[1], k)]);
+    }
+    pkPut(pts);
+    pk.contacts = s.contacts || {};
+    pk.phase = pk.hold ? (pk.hold === 'brace' ? 'hold' : pk.hold) : s.phase;
+    pk.last = s;
+    pk.lastPts = pts;
+    return s;
+  }
+  // the move turns into a hold (its last pose blends into the hold's)
+  function pkHold(kind) {
+    pk.holdFrom = pk.lastPts ? pk.lastPts.map(p => p.slice()) : null;
+    pk.hold = kind; pk.holdT = pk.t * 1000; pk.tilt = 0; pk.tiltV = 0;
+    if (kind === 'brace') pk.holdPts = pk.lastPts.map(p => p.slice());
+    pk.name = kind === 'brace' ? 'brace' : kind;
+  }
+  // a finished move: its record, then on into the next state
+  function pkEnd() {
+    const M = pk.pl.M, name = pk.name, on = M.end && M.end.on;
+    if (name !== 'brace') pkDone(name, true);
+    if (on === 'hang') { pkHold('hang'); return; }
+    if ((name === 'precision' || (M.end && M.end.hold && on === 'top')) && (pk.realDepth || pk.depth) <= 40) { pkHold('balance'); return; }
+    if (name === 'brace') { pkHold('brace'); return; }
+    const v = M.end && M.end.v ? M.end.v[0] * (M.end.vScale ? pk.pl.ctx.kS : 1) : 0;
+    pkToGait(pk.face * v);
+  }
+  // back to the gait (standing or running on) from the end of a move
+  function pkToGait(vx) {
+    const s = pk.last || {}, c = s.contacts || {};
+    const g = groundUnder(px[PELV], Math.max(py[AA], py[AB]), 12);
+    pk = null;
+    phase = 'up'; strength = 1; jst = 0;
+    supS = supT = g; pkLevel = g; ftLo[0] = ftLo[1] = g; ftSw[0] = ftSw[1] = 0;
+    // run on at the stick's speed if it asks for one his way (a move's exit speed otherwise)
+    const want = targetSpeed(input.mx);
+    if (Math.abs(vx) > 30 && want * vx > 0) vx = sgn(vx) * Math.max(Math.abs(vx) * 0.85, Math.min(Math.abs(want), Math.abs(vx)));
+    else if (!input.mx) vx *= 0.6;
+    vCmd = vx; vAct = vx; aCmd = 0; des = want;
+    const spd = Math.abs(vx), sp = spd / VMAX;
+    gaitAmt = clamp(spd / 25, 0, 1); runB = smooth((sp - 0.2) / 0.8); sprintB = smooth((sp - 0.65) / 0.35);
+    shiftX = bodyShift(); base = px[PELV] - shiftX;
+    // the gait picks up with the foot that is down standing, the other swinging
+    if (c.fB && !c.fA) phi = 0.58; else phi = 0.08;
+    // the hips settle to the gait's height on the landing spring, the feet stay put for a moment
+    jT = 0; lh = -py[PELV] - g; lv = -(py[PELV] - oy[PELV]) / DT; jst = 4; landJudgeT = 0; jCool = 0.12;
+    landHold = 1; holdX[0] = px[AA]; holdX[1] = px[AB]; landHoldDur = spd > 60 ? 0.08 : 0.25;
+    graceT = GRACE; leanArmed = false; overT = 0; catchT = 0; catchCount = 0;
+    startBlend(0.12);
+  }
+  // let go into the air from a hold or a move (v3 flight and landing rules from here)
+  function pkToAir(vx, vy) {
+    const g = supS;
+    pk = null;
+    phase = 'up'; strength = 1;
+    for (let i = 0; i < N; i++) { ox[i] = px[i] - vx * DT; oy[i] = py[i] - vy * DT; }
+    supS = g; startDrop();
+  }
+  // whatever went wrong (blocked, knocked off the path): he goes limp from here
+  function pkAbort() {
+    const v = (px[PELV] - ox[PELV]) / DT;
+    pk = null; phase = 'up';
+    fall(torsoAngle() * face > 0 ? 'forward' : 'back', v);
+  }
+
+  // the physics step of a move: the targets from the plan, the muscles, the world
+  function moveStep(dt) {
+    pk.t += dt;
+    pkInputs(dt);
+    if (!pk) return;
+    const s = pkSample(pk.t * 1000);
+    if (!pk.hold && s.done) { pkEnd(); if (!pk || phase !== 'up' || jst === 3) return; }
+    else if (!pk.hold && pk.depth <= THIN_D && (pk.name === 'mantleLow' || pk.name === 'mantleHigh') && s.phase === 'drive') {
+      pkDone(pk.name, true); pkHold('balance');
+    }
+    applyBlend(dt);
+    const c = pk.contacts || {};
+    for (let i = 0; i < N; i++) {
+      const vxi = (px[i] - ox[i]) / dt, vyi = (py[i] - oy[i]) / dt;
+      const vtx = clamp((tx[i] - ptx[i]) / dt, -3200, 3200), vty = clamp((ty[i] - pty[i]) / dt, -3200, 3200);
+      let kp = i === PELV ? PK_KP : GAIN[i][0] * PK_LIMB, kd = i === PELV ? PK_KD : GAIN[i][1] * PK_LIMBD;
+      // a planted hand / foot (toe first) is pinned where it was put
+      if (((i === HA || i === EA) && c.hA) || ((i === HB || i === EB) && c.hB)) { kp = Math.max(kp, i === HA || i === HB ? 2400 : 1200); kd = Math.max(kd, 90); }
+      else if (((i === TA || i === AA) && c.fA) || ((i === TB || i === AB) && c.fB)) { kp = Math.max(kp, i === TA || i === TB ? 3600 : 3000); kd = Math.max(kd, 105); }
+      fx[i] = kp * (tx[i] - px[i]) + kd * (vtx - vxi);
+      fy[i] = kp * (ty[i] - py[i]) + kd * (vty - vyi);   // gravity is carried by the muscles, as on foot
+      ptx[i] = tx[i]; pty[i] = ty[i];
+    }
+    const damp = 0.9995;
+    for (let i = 0; i < N; i++) {
+      const nx = px[i] + (px[i] - ox[i]) * damp + fx[i] * dt * dt;
+      const ny = py[i] + (py[i] - oy[i]) * damp + fy[i] * dt * dt;
+      ox[i] = px[i]; oy[i] = py[i]; px[i] = nx; py[i] = ny;
+    }
+    contact.fill(0);
+    const obs = nearObs.length > 0;
+    for (let it = 0; it < ITER; it++) {
+      for (const [a, b, len] of CONS) {
+        const dx = px[b] - px[a], dy = py[b] - py[a];
+        const d = Math.hypot(dx, dy) || 1e-6;
+        const diff = (d - len) / d, w = invM[a] + invM[b];
+        const wa = invM[a] / w, wb = invM[b] / w;
+        px[a] += dx * diff * wa; py[a] += dy * diff * wa;
+        px[b] -= dx * diff * wb; py[b] -= dy * diff * wb;
+      }
+      if (obs) worldContacts();
+      else for (let i = 0; i < N; i++) if (py[i] > -RAD[i]) { py[i] = -RAD[i]; if (oy[i] < py[i]) oy[i] = py[i] + (oy[i] - py[i]) * -0.15; contact[i] = 1; }
+    }
+    if (obs) worldFriction(i => FRIC[i]);
+    else for (let i = 0; i < N; i++) if (contact[i]) { const v = px[i] - ox[i]; ox[i] = px[i] - v * (1 - FRIC[i]); }
+    for (let i = 0; i < N; i++) if (!Number.isFinite(px[i]) || !Number.isFinite(py[i]) || Math.abs(px[i] - px[PELV]) > 400) {
+      const x0 = Number.isFinite(px[PELV]) ? px[PELV] : 0;
+      pk = null; resetPose(x0); vCmd = 0; vAct = 0; aCmd = 0; phase = 'up'; strength = 1; fallDir = null; jst = 0; return;
+    }
+    // knocked well off the path for a while: he lets go
+    const off = Math.hypot(px[PELV] - tx[PELV], py[PELV] - ty[PELV]);
+    pk.offT = off > 45 ? pk.offT + dt : Math.max(0, pk.offT - dt * 2);
+    if (pk.offT > 0.25) { pkAbort(); return; }
+    const vx = (px[PELV] - ox[PELV]) / dt;
+    vAct += (vx - vAct) * Math.min(1, dt * 10);
+    vCmd = vAct; aCmd = 0;                  // (the HUD's speed is his real speed during a move)
+    const gH = pkGround();
+    hipLP += (-py[PELV] - gH - hipLP) * Math.min(1, dt * 5);
+    comBodyLP += (0 - comBodyLP) * Math.min(1, dt * 6);
+    faceS = approach(faceS, face, dt / 0.15);
+    const bal = pk.hold === 'balance' ? clamp(Math.abs(pk.tilt || 0) / 0.85, 0, 1) : 0.2;
+    balance += (bal - balance) * Math.min(1, dt * 10);
+    pkEvents();
+  }
+  // dust where a hand or foot is planted as a move puts it down
+  function pkEvents() {
+    const c = pk.contacts || {};
+    for (const [k, i] of [['fA', AA], ['fB', AB], ['hA', HA], ['hB', HB]]) {
+      const was = pk.prevC && pk.prevC[k];
+      if (c[k] && !was && (c[k] === 'top' || c[k] === 'floor' || c[k] === 'farFloor') && pk.t > 0.05) {
+        const sp = Math.hypot(px[i] - ox[i], py[i] - oy[i]) / DT;
+        if (sp > 60) dust(px[i], Math.round(3 + sp / 120), 40 + sp * 0.12, 14 + sp * 0.03, 4 + sp / 200, 0);
+      }
+    }
+    pk.prevC = Object.assign({}, c);
+  }
+
+  // ---- what the sticks do during a move / hold ----
+  function pkInputs(dt) {
+    if (!pk.hold) {
+      // stick up while he is stepping up to a wall to brace (or pushed just before): straight into the climb
+      if (pk.name === 'brace' && (upNew || upPend > 0)) { upPend = 0; pkMantle(); return; }
+      // the sideways push of a jump next to a thin wall can come just after the flick: over it, not onto it
+      if (pk.name === 'precision' && !pk.side && pk.t < 0.36 && input.js * pk.face > 0 && pk.depth <= THIN_D && pk.rise >= STEP_MAX) {
+        if (pk.t < 0.2) pkFrom('vaultOver');
+        else pkFrom(lateVault());
+        if (pk) { pk.side = true; pk.name = 'vaultOver'; }
+      }
+      return;
+    }
+    if (pk.hold === 'hang') {
+      if (upNew) { pkFrom('climbUp'); return; }
+      if (input.cy <= -0.5) { pkFrom('drop'); dropGuard = 0.2; return; }
+      return;
+    }
+    if (pk.hold === 'brace') {
+      if (upNew) { pkMantle(); return; }
+      // the stick pulls away (or he leans back off it): hands off, he stands at the wall again
+      const toward = input.mx * pk.face;
+      if (toward < -0.15) { pkToGait(0); return; }
+      return;
+    }
+    if (pk.hold === 'balance') {
+      // standing on a thin wall: the stick lean tips him (with a wobble); past saving he drops off that side;
+      // walking steps off forward or back
+      const lean = clamp(input.cx * pk.face, -1, 1);
+      const goal = 0.9 * lean;
+      pk.tiltV += (6 * (goal - pk.tilt) - 3 * pk.tiltV + 2.2 * pk.tilt) * dt;
+      pk.tilt += pk.tiltV * dt;
+      const fall = Math.abs(pk.tilt) > 0.85 ? sgn(pk.tilt) : 0;
+      if (fall || Math.abs(input.mx) > 0.25) {
+        const dir = fall ? fall : sgn(input.mx * pk.face);
+        // off that side: a little hop out clear of the top, then the drop (facing the way he goes)
+        const vx = pk.face * dir * (fall ? 150 : 170 + 60 * Math.min(1, Math.abs(input.mx)));
+        if (dir < 0) { face = -face; flipT = 0.3; }
+        pkDone('balance', !fall);
+        thinGrace = 0.5;
+        pkToAir(vx, -140);
+      }
+    }
+  }
+  // a jump flick during a move or a hold: off the thin wall he balances on; at a braced wall, over / onto a thin one
+  // or up a solid one; ignored mid-move
+  function pkJumpInput(p) {
+    if (!pk || (!pk.hold && pk.name !== 'brace')) return;
+    if (pk.hold === 'balance') {
+      pkDone('balance', true);
+      pkToGait(0); jst = 0; jCool = 0;
+      startJump(p);
+      return;
+    }
+    if (pk.name === 'brace') {
+      if (pk.depth <= THIN_D) { const side = input.js * pk.face > 0; pkFrom(side ? 'vaultOver' : 'precision'); if (pk) pk.side = side; }
+      else pkMantle();
+    }
+  }
+  // came down on a thin wall's top: balance there (v5)
+  let thinGrace = 0;          // s after stepping off a thin top: coming down by it isn't landing on it again
+  function pkLandThin(g) {
+    if (thinGrace > 0) return false;
+    let o = null;
+    for (const i of [TA, TB, AA, AB]) { const q = obstacleAt(px[i]); if (q && q.x1 - q.x0 <= THIN_D && Math.abs(q.top - g) <= 3) { o = q; break; } }
+    if (!o || mode !== 'walk') return false;
+    const fr = pkFrameOf(o, face), under = groundAt((face > 0 ? o.x0 : o.x1) - face * 40, 30);
+    jst = 0; landC = 0; landHold = 0;
+    return pkBegin('balance', fr, { rise: o.top - under, depth: o.x1 - o.x0, farRise: Math.max(0, o.top - groundAt((face > 0 ? o.x1 : o.x0) + face * 40, 30)) });
+  }
+  // the vault from the air (the push came after the take-off): its keys from the flight over the wall on
+  let lateVaultM = null;
+  function lateVault() {
+    if (!lateVaultM) {
+      const M = PkPose.MOVES.vaultOver, i = M.keys.findIndex(k => k.ph === 'takeoff') + 1, t0 = M.keys[i - 1].t;
+      lateVaultM = Object.assign({}, M, { name: 'vaultOver', keys: [M.keys[0]].concat(M.keys.slice(i).map(k => Object.assign({}, k, { t: k.t - t0 }))) });
+    }
+    return lateVaultM;
+  }
+  // the next move from where this one / this hold has him (same obstacle frame)
+  function pkFrom(name) {
+    const fr = { fx: pk.fx, top: pk.top, o: pk.o };
+    const opts = { rise: pk.rise, depth: pk.depth, farRise: pk.farRise };
+    const was = pk;
+    if (!pkBegin(name, fr, opts)) pk = was;
+  }
+  // stick up from the middle at a wall he can climb: the mantle (low or high), from a brace or walking up to it
+  function pkMantle() {
+    const from = pk ? pk.rise : null;
+    const f = pk ? { o: pk.o, rise: pk.rise, depth: pk.depth, farRise: pk.farRise, thin: pk.depth <= THIN_D } : faceInfo(face, 70, supS);
+    if (!f || f.rise > MANTLE_MAX || f.rise <= STEP_MAX) return false;
+    if (!pk && (f.dist > 62 || Math.abs(vAct) > 170)) return false;
+    void from;
+    const frame = pkFrameOf(f.o, face);
+    return pkBegin(f.rise > 100 ? 'mantleHigh' : 'mantleLow', frame, { rise: f.rise, depth: f.depth, farRise: f.farRise });
+  }
+
+  // ---- triggers ----
+  // on foot every step: a new stick-up, walking into a wall (brace), running at a box (kong)
+  let upNew = false;          // the left stick was pushed up from the middle this step
+  let upPend = 0;             // ...while still walking up to a wall he can climb: s it is kept for
+  // after letting go of a hang with the stick pulled down, bringing it back up is not a jump (that would grab the wall
+  // again): flicks are ignored until the stick has been out of the bottom this long (s)
+  let dropGuard = 0;
+  function pkTriggers() {
+    upNew = input.upc !== null && upLast !== null && input.upc > upLast;
+    if (input.upc !== null) upLast = input.upc;
+    if (mode !== 'walk' || phase !== 'up' || (jst !== 0 && jst !== 4) || pk) { if (!pk) upPend = 0; return; }
+    if (upNew && pkMantle()) return;
+    if (upNew) { const f = faceInfo(face, 220, supS); upPend = f && f.rise <= MANTLE_MAX ? 1.6 : 0; }
+    if (upPend > 0) { upPend -= DT; if (pkMantle()) { upPend = 0; return; } }
+    if (jst !== 0) return;
+    if (catPending(DT)) return;
+    const w = wallAt;
+    if (!w) return;
+    const o = w.o, sp = Math.abs(vAct), toward = sgn(vCmd || des || face) === w.dir;
+    if (w.dir !== face) return;
+    // running at a box: the monkey vault takes off a stride and a half out
+    if (kongable(w) && toward) {
+      const at = 150 + 0.11 * sp;
+      if (w.dist <= at + 6 && w.dist >= at - 40) {
+        const f = faceInfo(face, 400, supS);
+        if (f && f.o === o) {
+          const deep = f.depth > KONG_CLEAR;
+          // a kong lands on the far side: it has to be clear (no wall right behind)
+          if (deep || f.farRise >= 0) pkBegin(deep ? 'kongUp' : 'kong', pkFrameOf(o, face), { rise: f.rise, depth: f.depth, farRise: deep ? f.rise : f.farRise });
+        }
+      }
+      return;
+    }
+    // walking into a wall he could climb: he stops at it with his hands on the top
+    if (w.rise > STEP_MAX && w.rise <= MANTLE_MAX && w.dist <= 100 && (toward && Math.abs(input.mx) > 0.05 || w.dist <= STOP_GAP + 6) && sp < KONG_V + 20) {
+      const f = faceInfo(face, 120, supS);
+      if (f && f.o === o) pkBegin('brace', pkFrameOf(o, face), { rise: f.rise, depth: f.depth, farRise: f.farRise });
+    }
+  }
+  // a jump flick next to a wall or onto / over a thin one: the move instead of the plain jump (false = jump)
+  function pkJump(p) {
+    if (mode !== 'walk') return false;
+    if (catNo > 0) { catNo = 0; return false; }
+    const f = faceInfo(face, 340, supS), n = narrowAhead(face, 145);
+    // a narrow top within a jump (a thin wall, a pillar): precision onto it, or over a thin wall with the sideways push
+    if (n && (!f || f.o === n.o || f.dist > n.dist)) {
+      const side = n.thin && n.rise >= STEP_MAX && input.js * face > 0;
+      // onto a tall one the flick has to carry him (hip rise ~ rise - 18): a weak one next to it climbs it instead
+      if (!side && n.rise - 18 > jumpRise(p) * 1.3 + 10) {
+        if (n.dist <= 62 && n.rise > STEP_MAX) return pkBegin(n.rise > 100 ? 'mantleHigh' : 'mantleLow', pkFrameOf(n.o, face), { rise: n.rise, depth: n.depth, farRise: n.farRise });
+        return false;
+      }
+      // (the precision is authored for a thin wall's top: a wider one is aimed at as a thin top in its middle)
+      const fr = pkFrameOf(n.o, face), wide = !side && n.depth > THIN_D;
+      if (wide) fr.fx += face * (n.depth / 2 - 7);
+      if (!pkBegin(side ? 'vaultOver' : 'precision', fr, { rise: n.rise, depth: wide ? 14 : n.depth, farRise: n.farRise })) return false;
+      pk.side = side; pk.realDepth = n.depth;
+      return true;
+    }
+    if (!f) return false;
+    const sp = Math.abs(vAct), frame = pkFrameOf(f.o, face), opts = { rise: f.rise, depth: f.depth, farRise: f.farRise };
+    if (f.rise > MANTLE_MAX && f.rise <= 330) {
+      // his reach at the top of this jump: hands ~195 px above his surface standing, plus the jump
+      const reachH = 195 + lerp(H_MIN, H_MAX, (clamp(p, 0.25, 1) - 0.25) / 0.75) + 25;
+      // running at a wall 200..330 high, a stride out: a step or two up its face (the only way up 290..330)
+      if (f.rise >= 200 && sp >= 0.55 * VMAX && f.dist >= 100 && f.dist <= 165) return pkBegin('wallRun', frame, Object.assign(opts, { swapLegs: catSwap() }));
+      if (f.rise > REACH_MAX || reachH < f.rise) return false;
+      if (sp >= 150) {
+        // running: the cat leap flies ~0.4 s to the wall; flicked early he runs on to that distance first
+        const at = catLeapAt(sp);
+        if (f.dist > at + 15 && f.dist <= at + 140) { catPend = { o: f.o, t: 0, p }; return true; }
+        if (f.dist >= Math.max(95, at - 70) && f.dist <= at + 15) return catLeapGo(frame, opts, p);
+      }
+      if (f.dist <= 125) return pkBegin('jumpGrab', frame, opts);
+    }
+    return false;
+  }
+  // the nearest narrow top ahead he could jump onto (depth <= 40: thin walls, pillars), not the one he is on
+  function narrowAhead(dir, range) {
+    let best = null, bd = 0;
+    for (const o of obstacles()) {
+      const depth = o.x1 - o.x0, d = ((dir > 0 ? o.x0 : o.x1) - px[PELV]) * dir, rise = o.top - supS;
+      // narrow (pillars, thin walls), or a small platform about level with him (across a gap)
+      if (!(depth <= 40 || (depth <= 80 && Math.abs(rise) <= 20 && supS > 1))) continue;
+      if (d < 4 || d > range + (Math.abs(rise) <= 20 ? 30 : 0) || rise < -45 || rise > MANTLE_MAX - 5) continue;
+      if (!best || d < bd) { best = o; bd = d; }
+    }
+    if (!best) return null;
+    const farX = dir > 0 ? best.x1 : best.x0, depth = best.x1 - best.x0;
+    return { o: best, dist: bd, rise: best.top - supS, depth, farRise: Math.max(0, best.top - groundAt(farX + dir * 70, 50)), thin: depth <= THIN_D };
+  }
+  // the cat leap takes off this far (hips to the wall) at speed v: ~0.38 s of flight
+  function catLeapAt(v) { return 40 + 0.38 * v + 36 * Math.min(1.2, v / 380); }
+  let catPend = null;          // a cat leap flicked early: { o, t }, taking off at its distance
+  function catPending(dt) {
+    if (!catPend) return false;
+    catPend.t += dt;
+    const sp = Math.abs(vAct);
+    if (mode !== 'walk' || phase !== 'up' || jst !== 0 || pk || catPend.t > 0.9 || sp < 120 || sgn(vAct) !== face) { catPend = null; return false; }
+    const f = faceInfo(face, 400, supS);
+    if (!f || f.o !== catPend.o) { catPend = null; return false; }
+    if (f.dist > catLeapAt(sp) + 4) return false;
+    const p = catPend.p;
+    catPend = null;
+    if (!catLeapGo(pkFrameOf(f.o, face), { rise: f.rise, depth: f.depth, farRise: f.farRise }, p)) { jQueue = 0.05; jQueuePow = p; catNo = 0.3; }
+    return !!pk;
+  }
+  // the planned leap needs a launch the flick can give (its v3 jump speed, a little to spare), else a plain jump
+  let catNo = 0;              // s: the cat leap was refused, this flick is a plain jump
+  function catLeapGo(frame, opts, p) {
+    if (!pkBegin('catLeap', frame, Object.assign(opts, { swapLegs: catSwap() }))) return false;
+    const a = pk.pl.air && pk.pl.air[0], q = (clamp(p, 0.25, 1) - 0.25) / 0.75, sp = clamp(Math.abs(vAct) / VMAX, 0, 1.12);
+    const v0 = 1.04 * Math.sqrt(2 * G * lerp(H_MIN, H_MAX, q) * (1 + 0.12 * sp * q));
+    if (a && -a.vA[1] > v0 * 1.12) { pk = null; return false; }
+    return true;
+  }
+  // the hip rise a flick of power p plans for (v3)
+  function jumpRise(p) { const q = (clamp(p, 0.25, 1) - 0.25) / 0.75; return lerp(H_MIN, H_MAX, q) * (1 + 0.12 * clamp(Math.abs(vAct) / VMAX, 0, 1.12) * q); }
+  // In the air: a drop of more than ~170 px while moving rolls out of the landing (from ~60 ms before touch-down);
+  // a hand within ~25 px of the top edge of a wall in front (one to hang from, not a top to land on) grabs it
+  function pkAirMoves(cx, cy, vx, vU, gB) {
+    if (mode !== 'walk' || airT < 0.08) return false;
+    const drop = airTop - gB - STAND_H;
+    if (vU < 0 && drop > 170 && Math.abs(vx) >= 100 && airTL < 0.07 && Math.abs(wrapPi(airRot)) < 0.9) {
+      const dir = sgn(vx);
+      if (dir !== face) { face = dir; flipT = 0.3; }
+      const tx_ = (px[AA] + px[AB]) / 2 + vx * airTL;
+      if (pkBegin('roll', { fx: tx_, top: gB, o: null }, { rise: 0, depth: 0, farRise: 0 })) { pk.camH = undefined; return true; }
+    }
+    if (airT < 0.12) return false;
+    for (const o of nearObs) {
+      const fx = face > 0 ? o.x0 : o.x1, under = groundUnder(fx - face * 30, Math.max(py[AA], py[AB]), 20);
+      const rise = o.top - under;
+      if (rise < 150 || rise > 340) continue;
+      for (const h of [HA, HB]) {
+        const dx = (px[h] - fx) * face, dy = py[h] + o.top;
+        // the hand at the edge: just in front of the face or over its corner, within 25 px of the top
+        if (dx > -26 && dx < 12 && Math.abs(dy) < 25) {
+          const f = pkFrameOf(o, face);
+          if (pkBegin('hang', f, { rise, depth: o.x1 - o.x0, farRise: Math.max(0, o.top - groundAt((face > 0 ? o.x1 : o.x0) + face * 70, 50)) })) {
+            pk.name = 'grab';
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+  // the cat leap takes off from the far foot: swap if the near one is the one down
+  function catSwap() { return py[AA] > py[AB] + 2; }
+
+  // ---------- parkour (v5): moves, state ----------
+  let pk = null;               // the keyed move under way, or null
+  let stepMv = null;           // a step up / down the gait is taking: { name, t, from, to }
+  let pkLast = null, pkCount = 0, pkLevel = 0;
+  let upLast = null;           // the last StickInput up count acted on (left stick pushed up from the middle)
+  // the names the HUD and the contract use (the motion design's plans have their own); a brace is a stance, not a move
+  const PK_NAME = { mantleLow: 'mantle', mantleHigh: 'mantle', jumpGrab: 'grab', brace: null };
+  const pkName = n => (n in PK_NAME ? PK_NAME[n] : n);
+  function pkDone(name, ok) { pkCount++; pkLast = { move: pkName(name), t: performance.now() / 1000, ok: ok !== false }; }
+  // the gait's steps up and down (rise 18..52) as moves: from when the hips start to rise / sink to when they are there
+  function trackSteps(dt) {
+    const onFoot = phase === 'up' && jst === 0 && !pk && mode === 'walk';
+    if (!onFoot) { stepMv = null; pkLevel = supS; return; }
+    if (stepMv) {
+      stepMv.t += dt;
+      if (Math.abs(supS - stepMv.to) < Math.max(1.5, 0.15 * Math.abs(stepMv.to - stepMv.from))) { pkDone(stepMv.name, true); pkLevel = stepMv.to; stepMv = null; }
+      else if (Math.abs(supT - stepMv.from) < 1 && Math.abs(supS - stepMv.from) < 3) { pkLevel = stepMv.from; stepMv = null; }   // turned back
+      return;
+    }
+    if (Math.abs(supS - supT) < 0.5) { pkLevel = supT; return; }
+    const dir = Math.abs(vCmd) > 5 ? sgn(vCmd) : face, ahead = gaitG(px[PELV] + dir * 50, 2, supS);
+    if (Math.abs(ahead - pkLevel) >= STEP_MIN && Math.abs(supT - pkLevel) > 2) {
+      stepMv = { name: ahead > pkLevel ? 'stepUp' : 'stepDown', t: 0, from: pkLevel, to: ahead };
+    }
+  }
+  // what he could do with the obstacle ahead (the HUD's hint)
+  function canDo(o, rise, dist) {
+    const fast = Math.abs(vAct) >= KONG_V;
+    if (rise < STEP_MIN) return 'none';
+    if (rise <= STEP_MAX) return 'step';
+    if (o.x1 - o.x0 <= THIN_D) return fast && rise <= KONG_MAX ? 'kong' : rise <= MANTLE_MAX ? 'precision' : rise <= REACH_MAX ? 'jumpGrab' : 'none';
+    if (rise <= MANTLE_MAX) return fast && rise >= KONG_MIN && rise <= KONG_MAX && o.kind !== 'ledge' ? 'kong' : 'mantle';
+    if (rise <= REACH_MAX) return 'jumpGrab';
+    return 'none';
+  }
+  function nearInfo() {
+    if (mode !== 'walk' || phase !== 'up') return null;
+    const L = obstacles();
+    if (!L.length) return null;
+    const dir = face, x = px[PELV], from = pk && Number.isFinite(pk.from) ? pk.from : supS;
+    let best = null, bd = 0;
+    for (const o of L) {
+      const d = ((dir > 0 ? o.x0 : o.x1) - x) * dir;
+      if (d < -4 || d > 400 || o.top - from < STEP_MIN || (dir > 0 ? o.x1 <= x : o.x0 >= x)) continue;
+      if (!best || d < bd) { best = o; bd = d; }
+    }
+    if (!best) return null;
+    const rise = best.top - from;
+    return { id: best.id, kind: best.kind, rise: Math.round(rise), dist: Math.max(0, Math.round(bd)), can: canDo(best, rise, bd) };
+  }
+  // the surface under his feet, and the obstacle he stands or hangs on
+  function pkGround() {
+    if (pk) {
+      const c = pk.contacts || {}, f = c.fA || c.fB;
+      if (pk.hold === 'hang' || f === 'face') pk.ground = pk.top - pk.rise;
+      else if (f === 'top') pk.ground = pk.top;
+      else if (f === 'floor') pk.ground = pk.pl && pk.pl.M.terrain === 'flat' ? pk.top : pk.top - pk.rise;
+      else if (f === 'farFloor') pk.ground = pk.top - pk.farRise;
+      if (!Number.isFinite(pk.ground)) pk.ground = pk.from;
+      return Math.max(0, pk.ground);
+    }
+    if (phase === 'up' && jst !== 3) {
+      // on foot: the surface a planted foot stands on (nearest the hips' support), else that support
+      let g = supT, best = Infinity;
+      for (const k of [0, 1]) if (!ftSw[k] && Math.abs(ftLo[k] - supS) < best) { best = Math.abs(ftLo[k] - supS); g = ftLo[k]; }
+      return nearObs.length ? g : 0;
+    }
+    return groundUnder(px[PELV], Math.max(py[AA], py[AB]), 10);
+  }
+  function pkOn() {
+    if (pk) { const c = pk.contacts || {}; return pk.o && (pk.hold === 'hang' || c.hA === 'top' || c.fA === 'top' || c.fB === 'top') ? pk.o.id : null; }
+    const g = pkGround();
+    if (g < 1) return null;
+    for (const o of obstacles()) if (Math.abs(o.top - g) < 2 && o.x1 >= px[PELV] - 12 && o.x0 <= px[PELV] + 12) return o.id;
+    return null;
+  }
+  function parkourState() {
+    const g = pkGround();
+    const mv = pk ? pkName(pk.name) : stepMv ? stepMv.name : null;
+    return {
+      move: mv,
+      phase: mv && pk ? pk.phase : mv && stepMv ? (stepMv.name === 'stepUp' ? 'rise' : 'sink') : null,
+      t: mv && pk ? pk.t : mv && stepMv ? stepMv.t : 0,
+      ground: Math.round(g * 10) / 10, on: pkOn(), near: nearInfo(),
+      last: pkLast ? Object.assign({}, pkLast) : null, count: pkCount,
+    };
+  }
+  // tests: stand him at world x on whatever surface is there, still, in walk mode
+  function teleport(x) {
+    x = Number(x);
+    if (!Number.isFinite(x)) return getState();
+    if (mode === 'fight') leaveFight();
+    fightW = 0; sceneMix = 0; mode = 'walk'; modeT = 0;
+    pk = null; stepMv = null; jst = 0; jT = 0; jQueue = 0; jCool = 0; landC = 0; landHold = 0; hardT = 0; landJudgeT = 0;
+    phase = 'up'; phaseT = 0; strength = 1; fallDir = null; flipT = 0; lieT = 0; riseStage = 0; kneelAmt = 0; slipT = 0; fallToneT = 0;
+    stopState = 0; stopT = 0; skidAmt = 0; stumbleAmt = 0; catchT = 0; catchCount = 0; catchCool = 0; overT = 0; graceT = GRACE; leanArmed = false;
+    tuck = 0; reach = 0; airW = 0; spinL = 0; blendT = 0; wallAt = null;
+    vCmd = 0; vAct = 0; aCmd = 0; des = 0;
+    jLastCount = input.jc; upLast = input.upc;
+    resetPose(x);
+    pkLevel = supS;
+    camX = x; camB = supS; camY = supS; parts.length = 0; trail.length = 0;
+    return getState();
+  }
+  function startDrop() {
+    jst = 3; jT = 0; jPow = 0.25; jGoalH = 0; jV0 = 0; jSwing = -1; jQueue = 0;
+    catchT = 0; catchCount = 0; stopState = 0; stopT = 0; hardT = 0; landC = 0; landHold = 0;
+    const [, cyc, vcx] = comVel();
+    jVx = vcx; jComOff = -cyc + py[PELV];
+    airT = 0; airMaxH = -py[PELV] - supS - STAND_H; airR = 0; airW = 0; spinL = 0; tuck = 0; reach = 0;
+    flipHeld = false; flipTried = false; flipLock = true;   // a lean he was running with doesn't flip him
+    airSp = clamp(Math.abs(jVx) / VMAX, 0, 1.12); airLeanP = 0.02;
+    airTorsoPrev = torsoAngle(); airTorso = airTorsoPrev; airTh0 = 0;
+    airR = airRot = -face * (airTorsoPrev - face * airLeanP);
+    takeX = (px[TA] + px[TB]) / 2; jG0 = supS; airTop = -py[PELV];
+    vAct = vcx;
+    startBlend(0.15);
   }
 
   // ---------- fight mode (v4) ----------
@@ -1399,6 +3541,12 @@
 
   function leaveFight() {
     mode = 'walk'; modeT = 0;
+    // back outdoors: if the stance took him into a block's span, he stands just clear of it (v5)
+    const o = obstacles().find(q => q.x1 > px[PELV] - 22 && q.x0 < px[PELV] + 22);
+    if (o) {
+      const dx = (px[PELV] - (o.x0 + o.x1) / 2 < 0 ? o.x0 - 24 : o.x1 + 24) - px[PELV];
+      for (let i = 0; i < N; i++) { px[i] += dx; ox[i] += dx; }
+    }
     aCall('exit');
     cur = null; punQ = null; stag = null; chamberS = 0; hitStop = 0; stumbleT = 0; fBusy = 0; fSnap = null;
     shuf.dir = 0; shuf.u = 0; pstep = null; preT = null; preK = 0; bagG = null; bagGP = null;
@@ -1410,7 +3558,7 @@
   // Switch only on his feet: a jump or a fall finishes first. A short dwell rides out a jittery switch.
   function updateMode(dt) {
     modeT += dt;
-    const ready = phase === 'up' && jst === 0 && modeT >= 0.25;
+    const ready = phase === 'up' && jst === 0 && modeT >= 0.25 && !pk && supS < 1 && (!nearObs.length || groundAt(px[PELV], 24) < 1);
     if (input.fon && mode === 'walk' && ready) enterFight();
     else if (!input.fon && mode === 'fight' && ready && !stag) leaveFight();
     fightW = approach(fightW, mode === 'fight' && phase === 'up' ? 1 : 0, dt / F_BLEND);
@@ -2030,12 +4178,19 @@
       if (q.length > FIST_N * 2) q.splice(0, 2);
     }
   }
+  // friction of point i on the ground (much stronger for a limp body sliding on the ground)
+  function groundFr(i) {
+    if (phase !== 'fallen') return FRIC[i];
+    if (slipT > 0 && i >= AA && i <= TB && i !== KB) return 0.02;   // feet sliding out
+    return Math.max(FRIC[i], 0.2);
+  }
   function step(dt) {
     // hit-stop: the whole sim (bag included) holds still for a beat after a landed punch
     if (hitStop > 0) { hitStop = Math.max(0, hitStop - dt); return; }
     recordFists(fightW > 0 && phase === 'up');
     simTime += dt;
     phaseT += dt;
+    updateNear();
     updateMode(dt);
     const fighting = mode === 'fight', fAny = fighting || fightW > 0;
     const up = phase === 'up';
@@ -2063,14 +4218,22 @@
       else if (input.jc !== jLastCount) {
         // a flick while landing is kept for a moment (fires once the legs are ready); one
         // mid-air, lying down or getting up is ignored
-        if (input.jc > jLastCount && up && (jst === 0 || jst === 4)) { jQueue = 0.4; jQueuePow = input.jp; }
+        if (input.jc > jLastCount && dropGuard > 0) { /* the stick coming back up after a drop: not a jump */ }
+        else if (input.jc > jLastCount && pk) pkJumpInput(input.jp);   // v5: a move / hold decides
+        else if (input.jc > jLastCount && up && (jst === 0 || jst === 4)) { jQueue = 0.4; jQueuePow = input.jp; }
         // a flick just before touchdown (late in the descent) is kept and fires after the landing
         else if (input.jc > jLastCount && up && jst === 3 && airT > jV0 / G && airTL < 0.3) { jQueue = airTL + 0.45; jQueuePow = input.jp; }
         jLastCount = input.jc;
       }
     }
     jQueue = Math.max(0, jQueue - dt);
+    if (pk) jQueue = 0;
     if (jQueue > 0 && up && (jst === 0 || (jst === 4 && jT > 0.12)) && jCool <= 0 && strength > 0.9) { jQueue = 0; startJump(jQueuePow); }
+    // ---- parkour (v5): a move or a hold drives the body; on foot, its triggers ----
+    if (dropGuard > 0) dropGuard = input.cy <= -0.35 ? 0.2 : dropGuard - dt;
+    thinGrace = Math.max(0, thinGrace - dt); catNo = Math.max(0, catNo - dt);
+    pkTriggers();
+    if (pk) { moveStep(dt); return; }
     if (jst === 1 || jst === 2) {
       jT += dt;
       if (jst === 1 && jT >= jLoadDur) { jst = 2; jT = 0; jH0 = -py[PELV]; jPushLean0 = torsoAngle() * face; startBlend(0.03); }
@@ -2152,6 +4315,8 @@
     const prevV = vCmd;
     // pushing off: his speed carries through the take-off (no braking or charging mid-push)
     if (jst !== 1 && jst !== 2) vCmd += clamp((stopState ? 0 : des) - vCmd, -rate * dt, rate * dt);
+    // a face he can't step onto: he slows to a stop in front of it (v5)
+    wallBrake(up && !fAny && (jst === 0 || jst === 4));
     aCmd += ((vCmd - prevV) / dt - aCmd) * Math.min(1, dt * 8);
 
     // ---- facing: turn only once he has stopped going the other way ----
@@ -2187,7 +4352,7 @@
     if (phase === 'fallen') {
       sT = 0;
       // the lying time starts once he is actually down and nearly still
-      if (-py[PELV] < 42 && Math.abs(vx) < 40) lieT += dt;
+      if (-py[PELV] - groundUnder(px[PELV], py[PELV], 14) < 42 && Math.abs(vx) < 40) lieT += dt;
       if (lieT > LIE_TIME * 0.7 || phaseT > LIE_TIME + 2.5) {
         phase = 'rising'; phaseT = 0; vCmd = 0; aCmd = 0;
         // stand up facing the stick if it is held, else toward his feet after a back fall
@@ -2200,7 +4365,9 @@
         else if (fallDir === 'back') { if (Math.abs(feet) > 30) nf = sgn(feet); }
         else if (Math.abs(head) > 10) nf = sgn(head);
         if (nf !== face) { face = nf; flipT = 0.3; }
-        riseStage = 0; riseStageT = 0; riseLean = clamp(ta, -PI, PI); riseH = Math.max(-py[PELV], 8);
+        // he gets up on whatever he is lying on
+        supS = supT = groundUnder(px[PELV], py[PELV], 14); ftLo[0] = ftLo[1] = supS;
+        riseStage = 0; riseStageT = 0; riseLean = clamp(ta, -PI, PI); riseH = Math.max(-py[PELV] - supS, 8);
         kneelAmt = 1;
       }
     } else if (phase === 'rising') {
@@ -2237,7 +4404,15 @@
       // the body so it doesn't spring them forward afterwards (only the speed match pulls)
       if (jst !== 0 && Math.abs(vCmd) > 30) base = px[PELV] - shiftX;
     } else base = px[PELV];
+    // ---- terrain: the surface carrying him (a step up / down raises / lowers the hips as he goes) ----
+    if (up && (jst === 0 || jst === 4) && !fAny) {
+      supT = supportTarget();
+      supS += (supT - supS) * Math.min(1, dt * 14);
+    }
+    trackSteps(dt);
+    gaitCommit = true;
     computeTargets();
+    gaitCommit = false;
     if (jst === 1 || jst === 2) takeoffTargets();
     applyBlend(dt);
     // fight stance laid over the standing pose, blended in / out as he squares up / walks off
@@ -2309,6 +4484,7 @@
     }
 
     contact.fill(0);
+    const obs = nearObs.length > 0;        // blocks nearby: the world's collisions, else just the floor
     for (let it = 0; it < ITER; it++) {
       for (const [a, b, len] of CONS) {
         const dx = px[b] - px[a], dy = py[b] - py[a];
@@ -2319,7 +4495,8 @@
         px[b] -= dx * diff * wb; py[b] -= dy * diff * wb;
       }
       applyLimits();
-      for (let i = 0; i < N; i++) {
+      if (obs) worldContacts();
+      else for (let i = 0; i < N; i++) {
         if (py[i] > -RAD[i]) {
           py[i] = -RAD[i];
           if (oy[i] < py[i]) oy[i] = py[i] + (oy[i] - py[i]) * -0.15; // small bounce
@@ -2330,10 +4507,10 @@
     // ground friction (much stronger for a limp body sliding on the ground)
     const limp = phase === 'fallen';
     slipT = Math.max(0, slipT - dt);
-    for (let i = 0; i < N; i++) {
+    if (obs) worldFriction(groundFr);
+    else for (let i = 0; i < N; i++) {
       if (!contact[i] && py[i] < -RAD[i] - 0.5) continue;
-      let fr = limp ? Math.max(FRIC[i], 0.2) : FRIC[i];
-      if (limp && slipT > 0 && i >= AA && i <= TB && i !== KB) fr = 0.02;   // feet sliding out
+      const fr = groundFr(i);
       const v = px[i] - ox[i]; ox[i] = px[i] - v * (1 - fr);
     }
     // Once his head or hands hit the ground, arms and knees soak up the spin: damp the limp
@@ -2383,7 +4560,7 @@
       stopState = 0; skidAmt = 0; stumbleAmt = 0; return;
     }
 
-    hipLP += (-py[PELV] - hipLP) * Math.min(1, dt * 5);
+    hipLP += (-py[PELV] - supS - hipLP) * Math.min(1, dt * 5);
     // the body's own lean in stick units: torso angle minus the automatic lean
     const bodyLean = phase === 'up' ? (torsoAngle() - autoLean) / leanGain : 0;
     comBodyLP += (clamp(bodyLean, -1.2, 1.2) - comBodyLP) * Math.min(1, dt * 6);
@@ -2406,10 +4583,15 @@
       else if (overT >= FALL_HOLD) fall(dir > 0 ? 'forward' : 'back');
       else if (catchFall) fall(catchFall > 0 ? 'forward' : 'back');
       else if (stopState === 1 && stopT >= STUMBLE_T) fall('forward');
-      else if (Math.abs(ta) > 1.4 || -py[PELV] < Math.max(12, hipTarget() - 44)) fall(ta * face > 0 ? 'forward' : 'back');
+      else if (Math.abs(ta) > 1.4 || -py[PELV] - supS < Math.max(12, hipTarget() - 44)) fall(ta * face > 0 ? 'forward' : 'back');
       balance += (clamp(show, 0, 1) - balance) * Math.min(1, dt * 12);
     } else {
       balance = phase === 'fallen' ? 1 : balance + (0 - balance) * Math.min(1, dt * 4);
+    }
+    // walked out over a drop deeper than a step: he goes over the edge (v3 flight and landing rules)
+    if (phase === 'up' && (jst === 0 || jst === 4) && mode === 'walk' && supS > 1 && nearObs.length && !pk) {
+      const dir = Math.abs(vCmd) > 5 ? sgn(vCmd) : face;
+      if (gndNear(px[PELV], 3) < supS - STEP_MAX && gndNear(px[PELV] - dir * 10, 2) < supS - STEP_MAX) startDrop();
     }
   }
 
@@ -2454,13 +4636,27 @@
       jump: ['', 'load', 'push', 'air', 'land'][jst] || null, spin: jst === 3 ? airW : 0, tuck: jst === 3 ? tuck : 0,
       // v4 fight mode (null on foot)
       fight: mode === 'fight' ? fightState() : null,
+      // v5 parkour
+      parkour: parkourState(),
     };
   }
 
   // ---------- rendering ----------
   const canvas = document.getElementById('stage');
   const ctx = canvas ? canvas.getContext('2d') : null;
-  let W = 0, H = 0, dpr = 1, camX = 0, camY = 0;
+  let W = 0, H = 0, dpr = 1, camX = 0, camY = 0, camB = 0;
+  // the height the view is based on (world px above the floor): the surface he is on; a move or a hang by his hips;
+  // in the air it only comes down (after him, off a ledge), never up with a jump
+  function camBaseGoal() {
+    if (mode !== 'walk') return 0;
+    if (pk) return Math.max(0, Number.isFinite(pk.camH) ? pk.camH : -py[PELV] - STAND_H);
+    if (jst === 3) {
+      const gB = groundUnder(px[PELV] + vAct * 0.3, Math.max(py[AA], py[AB]), 14);
+      return -(py[PELV] - oy[PELV]) / DT < -50 ? Math.min(camB, gB) : Math.min(camB, Math.max(gB, -py[PELV] - STAND_H));
+    }
+    if (phase !== 'up') return groundUnder(px[PELV], py[PELV], 14);
+    return supS;
+  }
   const trail = [];             // ghost silhouettes while flying fast: { x, y, age }
   let trailTick = 0, lastRender = 0;
   const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -2550,12 +4746,13 @@
   function drawFigure(scale, groundY) {
     const X = i => (px[i] - camX) * scale + W / 2;
     const Y = i => groundY + py[i] * scale;
-    // shadow: shrinks and fades as he leaves the ground
-    const up = Math.max(0, Math.min(-py[AA], -py[AB], -py[PELV] + 10) - 4);
+    // shadow: on the surface below him; shrinks and fades as he leaves it
+    const gSh = groundUnder(px[PELV], Math.max(py[AA], py[AB]), 6);
+    const up = Math.max(0, Math.min(-py[AA], -py[AB], -py[PELV] + 10) - gSh - 4);
     const sk = 1 / (1 + up / 110);
     ctx.fillStyle = `rgba(0,0,0,${(0.28 * (0.35 + 0.65 * sk)).toFixed(3)})`;
-    const shW = (26 + clamp(-py[PELV], 0, 90) * 0.1) * (0.45 + 0.55 * sk);
-    ctx.beginPath(); ctx.ellipse(X(PELV), groundY + 2 * scale, shW * scale, 4 * scale * (0.6 + 0.4 * sk), 0, 0, TAU); ctx.fill();
+    const shW = (26 + clamp(-py[PELV] - gSh, 0, 90) * 0.1) * (0.45 + 0.55 * sk);
+    ctx.beginPath(); ctx.ellipse(X(PELV), groundY + (2 - gSh) * scale, shW * scale, 4 * scale * (0.6 + 0.4 * sk), 0, 0, TAU); ctx.fill();
 
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     const seg = (pts, w, col) => {
@@ -2715,6 +4912,16 @@
     ctx.restore();
   }
 
+  // one world.js layer, isolated like the arena's: World may be missing, and a failing layer is skipped from then on
+  function drawWorld(name, view, alpha) {
+    const Wd = worldObj();
+    if (!Wd || typeof Wd[name] !== 'function' || layerFailed['World.' + name]) return;
+    ctx.save();
+    if (alpha !== undefined && alpha < 1) ctx.globalAlpha *= alpha;
+    try { Wd[name](ctx, view); } catch (e) { layerFailed['World.' + name] = true; console.warn('World.' + name + ' failed', e); }
+    ctx.restore();
+  }
+
   let hudFailed = false;
   function render() {
     if (!ctx || W < 2) return;
@@ -2732,8 +4939,12 @@
     // never more than ~13% of the view, so it stays on screen)
     let top = 0;
     for (let i = 0; i < N; i++) top = Math.max(top, -py[i] + RAD[i]);
-    const camGoal = clamp(top + H * 0.13 / scale - groundY / scale, 0, H * 0.13 / scale);
-    camY += (camGoal - camY) * (camGoal > camY ? 0.18 : 0.07);
+    // v5: the view rises with the surface he is on (platforms, a hang, a climb) and comes down after him
+    const bGoal = camBaseGoal();
+    camB += (bGoal - camB) * (bGoal > camB ? 0.06 : 0.11);
+    if (Math.abs(bGoal - camB) < 0.05) camB = bGoal;
+    const camGoal = camB + clamp(top - camB + H * 0.13 / scale - groundY / scale, 0, H * 0.13 / scale);
+    camY += (camGoal - camY) * (camGoal > camY ? 0.18 : camGoal < camY - 40 ? 0.12 : 0.07);
     const gY = groundY + camY * scale;
     const now = performance.now();
     const fdt = lastRender ? Math.min(0.1, (now - lastRender) / 1000) : 0;
@@ -2760,6 +4971,7 @@
       if (mix > 0) { ctx.save(); ctx.globalAlpha = 1 - mix; }
       drawBackground(scale, gY);
       drawGround(scale, gY);
+      drawWorld('draw', view);           // v5: the obstacle course, behind him
       if (mix > 0) ctx.restore();
     }
     if (mix > 0 && A && typeof A.drawBag === 'function') drawLayer(A, 'drawBag', view, mix);
@@ -2773,6 +4985,7 @@
     for (const g of trail) drawGhost(g, scale, gY, 0.11 * (1 - g.age / 0.12));
     drawFigure(scale, gY);
     drawDust(scale, gY);
+    if (mix < 1) drawWorld('drawFront', view, 1 - mix);   // anything of the course that covers him
     if (mix > 0 && A && typeof A.drawFx === 'function') drawLayer(A, 'drawFx', view, 1);
     ctx.restore();
     const state = getState();
@@ -2820,6 +5033,8 @@
       const fi = r.fight && typeof r.fight === 'object' ? r.fight : null;
       const fp = fi && fi.punch && typeof fi.punch === 'object' ? fi.punch : null;
       const aim = fi && fi.aim && typeof fi.aim === 'object' ? fi.aim : null;
+      // v5: left stick pushed up from the middle (climb), and the last jump's sideways push (-1 / 0 / 1, world)
+      const upI = r.up && typeof r.up === 'object' ? r.up : null;
       return {
         connected: !!r.connected, source: r.source || 'none', id: r.id || '',
         mx, cx: num(com.x), cy: num(com.y), mode, raw: r,
@@ -2830,6 +5045,8 @@
         fpp: fp && Number.isFinite(fp.power) ? clamp(fp.power, 0.25, 1) : 0.7,
         fpw: fp && Number.isFinite(fp.windup) ? clamp(fp.windup, 0, 1) : 0,
         fax: aim ? num(aim.x) : 0, fay: aim ? num(aim.y) : 0,
+        upc: upI && Number.isFinite(upI.count) ? upI.count : null,
+        js: j && (j.side === 1 || j.side === -1) ? j.side : 0, jsa: j && Number.isFinite(j.sideAgo) ? j.sideAgo : -1,
       };
     } catch (e) {
       return NO_INPUT;
@@ -2902,6 +5119,8 @@
   window.__game = {
     // hipY is the hip's height above the ground in world px (positive = up).
     state: getState,
+    // v5 tests: stand him at world x on whatever surface is there (velocity 0, walk mode)
+    teleport,
     // Test helper (not in the contract): run the physics for `seconds` right now with the
     // current stick input (re-read every step). Returns the state afterwards.
     advance(seconds) {

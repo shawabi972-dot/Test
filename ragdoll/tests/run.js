@@ -1,8 +1,11 @@
-// End-to-end test for the ragdoll walker (v2 two-stick control, v3 jumps, v4 fight mode) with a faked RadioMaster TX12.
+// End-to-end test for the ragdoll walker (v2 two-stick control, v3 jumps, v4 fight mode, v5 parkour) with a faked RadioMaster TX12.
 // Usage: node tests/run.js   (exits non-zero if any check fails)
 // Default stick roles (CONTRACT.md): axis0 = MOVE / right stick X (fight: punch aim X), axis1 = right stick Y (fight: aim Y,
 // up +), axis3 = LEAN (left stick X), axis2 = HEIGHT (throttle, no spring). The fake leaves the throttle at 0 so he stands
 // normally. Fight pages add a 3-position switch on axis 5 (-1 = walk, +1 = fight).
+// v5: the obstacle course (world.js) starts ~350 px right of the spawn. The v2-v4 checks measure walking, running, jumping
+// and fighting on flat ground, so those pages first stand him on the clear ground east of the course (__game.teleport);
+// the P-checks run on the course itself.
 'use strict';
 const path = require('path');
 const fs = require('fs');
@@ -50,6 +53,19 @@ function fakeTx12(opts) {
         const bad = badPath(s, 'state', 0) || badPath(i, 'read', 0) || badPath(ar, 'arena', 0);
         window.__samples.push({ t: performance.now(), s: JSON.parse(JSON.stringify(s)), i: JSON.parse(JSON.stringify(i)),
           a: ar ? JSON.parse(JSON.stringify(ar)) : null, bad });
+        // v5 (P9): any body point more than 2.5 px inside an obstacle (World.collide with the radius less 2.5 px)
+        const pen = window.__pen;
+        if (pen && pen.on && window.World && typeof window.World.collide === 'function' && typeof window.__game.points === 'function') {
+          const pts = window.__game.points(), R = [11, 4, 6, 4, 4, 2, 4, 4, 2, 3, 3, 3, 3];
+          pen.frames++;
+          for (let k = 0; k < pts.length; k++) {
+            const c = window.World.collide(pts[k].x, pts[k].y, R[k] - 2.5);
+            if (c && c.hit && c.obstacle) {
+              pen.n++;
+              if (c.depth > pen.max) { pen.max = c.depth; pen.info = `point ${k} ${c.depth.toFixed(1)} px into "${c.obstacle.name}" at (${pts[k].x.toFixed(0)}, ${pts[k].y.toFixed(0)}) during ${s.parkour && s.parkour.move}`; }
+            }
+          }
+        }
         if (window.__samples.length > 5000) window.__samples.splice(0, 1000);
         // Jump screenshots: grab the canvas (world + HUD) on the exact frame of take-off / apex / rotation / landing.
         const c = window.__cap;
@@ -429,6 +445,14 @@ async function openPage(browser, gamepad, viewport = { width: 1280, height: 720 
   return P;
 }
 
+// v5: stand him on the clear, flat ground east of the obstacle course (the course ends ~11400; nothing past it)
+const CLEAR_X = 13000;
+async function clearGround(Q, label) {
+  await setAxes(Q, { 0: 0, 1: 0, 2: 0, 3: 0 });
+  await Q.page.evaluate((x) => { if (window.__game && typeof window.__game.teleport === 'function') window.__game.teleport(x); }, CLEAR_X);
+  await collect(Q, 400, label + ':teleport');
+}
+
 // Falls in a timeline: transitions to fallen; speed before = max |velX| over the 0.5 s before (not fallen);
 // fall period lasts until he is up again. Also derives hip speed from hipX (over ~100 ms windows).
 function analyseFalls(timeline) {
@@ -474,6 +498,8 @@ function analyseFalls(timeline) {
     // ================= Gamepad page =================
     const P = await openPage(browser, true);
     allPages.push(P);
+    const loadErrors = P.errors.slice();
+    await clearGround(P, 'clear0');
     const ex = await P.page.evaluate(() => ({
       stick: !!(window.StickInput && typeof window.StickInput.read === 'function' && typeof window.StickInput.init === 'function'),
       hud: !!(window.Hud && typeof window.Hud.draw === 'function'),
@@ -482,8 +508,8 @@ function analyseFalls(timeline) {
       sampleErr: window.__sampleErr || null,
     }));
     check('1. loads; StickInput, Hud, __game exist; no page/console errors at load',
-      ex.stick && ex.hud && ex.game && P.errors.length === 0,
-      `StickInput=${ex.stick} Hud=${ex.hud} __game=${ex.game} errors=${JSON.stringify(P.errors)} sampleErr=${ex.sampleErr}`);
+      ex.stick && ex.hud && ex.game && loadErrors.length === 0,
+      `StickInput=${ex.stick} Hud=${ex.hud} __game=${ex.game} errors=${JSON.stringify(loadErrors)} sampleErr=${ex.sampleErr}`);
     if (!ex.stick || !ex.game) throw new Error('globals missing; cannot continue');
     const r = ex.read || {};
     check('1c. fake TX12 detected with default roles move=axis0 lean=axis3 height=axis2',
@@ -499,6 +525,7 @@ function analyseFalls(timeline) {
     const standHipY = idle.hipY;
 
     // ---- 3. continuous speed sweep to the right
+    await clearGround(P, 'clear3');
     const levels = [0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1.0];
     const sweep = [];
     for (const v of levels) {
@@ -641,6 +668,7 @@ function analyseFalls(timeline) {
     };
 
     // ---- J1. gesture: -1 for 0.4 s then up to +1 within ~50 ms -> exactly +1 count; slow 1.5 s rise -> none
+    await clearGround(P, 'Jclear');
     await centre(P, 'Jcentre0');
     const j1pre = await latest(P, 'J1pre');
     await flick(P, [[0, { 2: -1 }], [400, { 2: -0.4 }], [416, { 2: 0.3 }], [432, { 2: 0.8 }], [448, { 2: 1 }]]);
@@ -826,6 +854,7 @@ function analyseFalls(timeline) {
     // A separate gamepad page whose saved settings include a fight switch on axis 5; the switch starts in the walk position.
     const FP = await openPage(browser, true, { width: 1280, height: 720 }, { store: FIGHT_STORE, axes: [0, 0, 0, 0, 0, -1, 0, 0] });
     allPages.push(FP);
+    await clearGround(FP, 'Fclear');
     const fsince = (t) => FP.timeline.filter((x) => x.t >= t);
     const armCap = (Q, names, want) => Q.page.evaluate(([names, want]) => { window.__cap = { fight: true, done: {}, imgs: [], want, names }; }, [names, want]);
     const fightCaps = [];
@@ -989,6 +1018,7 @@ function analyseFalls(timeline) {
     // ================= Keyboard page =================
     const K = await openPage(browser, false);
     allPages.push(K);
+    await clearGround(K, 'kclear');
     await K.page.evaluate(() => { try { document.activeElement && document.activeElement.blur(); } catch (e) {} });
     const kb = K.page.keyboard;
     const kIdle = (await hold(K, null, 'kIdle', 500, 800)).sample;
@@ -1054,6 +1084,153 @@ function analyseFalls(timeline) {
     check('F7. keyboard: F enters fight mode (no switch set), J/K/L throw straight/uppercut/haymaker, F leaves',
       kIn.ms !== null && kIn.on === true && kOk(kp.straight, 'straight') && kOk(kp.uppercut, 'uppercut') && kOk(kp.haymaker, 'haymaker') && kOut.ms !== null,
       `F: ${mdesc(kIn)}\n        J: ${pdesc(kp.straight)}\n        K: ${pdesc(kp.uppercut)}\n        L: ${pdesc(kp.haymaker)}\n        F again: ${mdesc(kOut)}`);
+
+    // ================= v5: parkour on the course (labels start with "P") =================
+    {
+    const PK = await openPage(browser, true);
+    allPages.push(PK);
+    const CW = await PK.page.evaluate(() => {
+      const Wd = window.World, f = (n) => { const o = Wd && typeof Wd.find === 'function' ? Wd.find(n) : null; return o ? { id: o.id, x0: o.x0, x1: o.x1, top: o.top, kind: o.kind } : null; };
+      return { knee: f('knee step'), chest: f('chest wall'), kong: f('kong box'), thin: f('thin wall'), ledge: f('high ledge'), long: f('long box'),
+        api: !!(Wd && typeof Wd.collide === 'function' && Array.isArray(Wd.OBSTACLES)), teleport: !!(window.__game && typeof window.__game.teleport === 'function') };
+    });
+    if (!CW.api || !CW.teleport || !CW.knee || !CW.chest || !CW.kong || !CW.thin || !CW.ledge || !CW.long) throw new Error('course / teleport missing: ' + JSON.stringify(CW));
+    const psince = (t) => PK.timeline.filter((x) => x.t >= t);
+    const pko = (x) => (x && x.s && x.s.parkour) || {};
+    const movesIn = (arr) => [...new Set(arr.map((x) => pko(x).move).filter(Boolean))];
+    const lastsIn = (arr) => [...new Set(arr.map((x) => pko(x).last && pko(x).last.move).filter(Boolean))];
+    const tele = async (x, label) => {
+      await setAxes(PK, { 0: 0, 1: 0, 2: 0, 3: 0 });
+      await PK.page.evaluate((x) => window.__game.teleport(x), x);
+      return (await latest(PK, label)).t;
+    };
+    const near = (a, b, tol) => typeof a === 'number' && Math.abs(a - b) <= tol;
+    const pdesc5 = (W) => { const L = W[W.length - 1]; return `moves ${JSON.stringify(movesIn(W))} lasts ${JSON.stringify(lastsIn(W))}; end hipX=${f(L.s.hipX, 0)} ` +
+      `hipY=${f(L.s.hipY, 0)} ground=${pko(L).ground} on=${pko(L).on} move=${pko(L).move} fallen-ever=${W.some((x) => x.s.fallen)} airborne-ever=${W.some((x) => x.s.airborne)}`; };
+    await PK.page.evaluate(() => { window.__pen = { on: true, n: 0, max: 0, frames: 0, info: '' }; });
+    const upPush = [[0, { 2: 0 }], [150, { 2: 0.35 }], [190, { 2: 1 }]];               // left stick up from the middle
+    const jumpFlick = [[0, { 2: -1 }], [350, { 2: -0.4 }], [366, { 2: 0.3 }], [382, { 2: 0.8 }], [398, { 2: 1 }]];
+
+    // ---- P1. knee-high step: steps up onto it and off it again, walking
+    const t1 = await tele(CW.knee.x0 - 220, 'P1tele');
+    await setAxes(PK, { 0: 0.5 });
+    await collect(PK, 2700, 'P1walk');
+    await setAxes(PK, { 0: 0 });
+    await collect(PK, 700, 'P1stop');
+    const w1 = psince(t1), l1 = w1[w1.length - 1];
+    const onStep = w1.some((x) => near(pko(x).ground, CW.knee.top, 3) && pko(x).on === CW.knee.id);
+    check(`P1. walking into the knee step (${CW.knee.top} px): steps up onto it (ground = its top) and down off it (ground 0 past it), no fall`,
+      onStep && movesIn(w1).includes('stepUp') && movesIn(w1).includes('stepDown') && near(pko(l1).ground, 0, 1) && l1.s.hipX > CW.knee.x1 && !w1.some((x) => x.s.fallen),
+      `on the step seen=${onStep}; ${pdesc5(w1)}`);
+
+    // ---- P2. chest-high wall: he stops at it; up from the middle = mantle, standing on top
+    const t2 = await tele(CW.chest.x0 - 230, 'P2tele');
+    await setAxes(PK, { 0: 0.5 });
+    await collect(PK, 2300, 'P2walk');
+    const at2 = await latest(PK, 'P2at');
+    await setAxes(PK, { 0: 0 });
+    await collect(PK, 400, 'P2stop');
+    await flick(PK, upPush);
+    await collect(PK, 2600, 'P2mantle');
+    await setAxes(PK, { 2: 0 });
+    await collect(PK, 500, 'P2end');
+    const w2 = psince(t2), l2 = w2[w2.length - 1], gap2 = CW.chest.x0 - at2.s.hipX;
+    check(`P2. chest wall (${CW.chest.top} px): walking into it he stops at it (hips 15..50 px off it); stick up = mantle, ends standing on top`,
+      gap2 >= 15 && gap2 <= 50 && Math.abs(at2.s.velX) < 40 && movesIn(w2).includes('mantle') && near(pko(l2).ground, CW.chest.top, 3) &&
+        pko(l2).on === CW.chest.id && !l2.s.fallen && !w2.some((x) => x.s.fallen) && pko(l2).last && pko(l2).last.move === 'mantle',
+      `stopped with hips ${f(gap2, 1)} px from the face at velX ${f(at2.s.velX, 0)}; ${pdesc5(w2)}`);
+
+    // ---- P3. high ledge: jump = grab + hang; up from the middle = climb up onto the top
+    const t3 = await tele(CW.ledge.x0 - 60, 'P3tele');
+    await flick(PK, jumpFlick);
+    await collect(PK, 1700, 'P3grab');
+    const h3 = await latest(PK, 'P3hang');
+    await setAxes(PK, { 2: 0 });
+    await collect(PK, 400, 'P3mid');
+    await flick(PK, upPush);
+    await collect(PK, 2300, 'P3climb');
+    await setAxes(PK, { 2: 0 });
+    await collect(PK, 500, 'P3end');
+    const w3 = psince(t3), l3 = w3[w3.length - 1];
+    check(`P3. high ledge (${CW.ledge.top} px): jump next to it = grab + hang; up = climb up, standing on its top`,
+      pko(h3).move === 'hang' && movesIn(w3).includes('grab') && movesIn(w3).includes('climbUp') && near(pko(l3).ground, CW.ledge.top, 3) &&
+        pko(l3).on === CW.ledge.id && !w3.some((x) => x.s.fallen),
+      `after the jump: move=${pko(h3).move} phase=${pko(h3).phase} hipY=${f(h3.s.hipY, 0)}; ${pdesc5(w3)}`);
+
+    // ---- P4. from a hang, stick down = drop to the floor
+    const t4 = await tele(CW.ledge.x0 - 60, 'P4tele');
+    await flick(PK, jumpFlick);
+    await collect(PK, 1700, 'P4grab');
+    const h4 = await latest(PK, 'P4hang');
+    await setAxes(PK, { 2: -1 });
+    await collect(PK, 1900, 'P4drop');
+    await setAxes(PK, { 2: 0 });
+    await collect(PK, 600, 'P4end');
+    const w4 = psince(t4), l4 = w4[w4.length - 1];
+    check('P4. hanging, left stick down = drop: lets go and lands on the floor on his feet',
+      pko(h4).move === 'hang' && movesIn(w4).includes('drop') && near(pko(l4).ground, 0, 1) && l4.s.hipY > 60 && !w4.some((x) => x.s.fallen) && l4.s.phase === 'up',
+      `hanging=${pko(h4).move}; ${pdesc5(w4)}`);
+
+    // ---- P5. thin wall: a jump next to it = precision onto its top, balancing there
+    const t5 = await tele(CW.thin.x0 - 75, 'P5tele');
+    await flick(PK, jumpFlick);
+    await collect(PK, 2300, 'P5');
+    await setAxes(PK, { 2: 0 });
+    await collect(PK, 900, 'P5bal');
+    const w5 = psince(t5), l5 = w5[w5.length - 1];
+    check(`P5. thin wall (${CW.thin.top} px): jump next to it = precision, standing (balancing) on its top`,
+      movesIn(w5).includes('precision') && pko(l5).move === 'balance' && near(pko(l5).ground, CW.thin.top, 3) && pko(l5).on === CW.thin.id && !w5.some((x) => x.s.fallen),
+      pdesc5(w5));
+
+    // ---- P6. thin wall: jump + sideways toward it = vault over, landing on the far side
+    const t6 = await tele(CW.thin.x0 - 75, 'P6tele');
+    await flick(PK, jumpFlick.concat([[440, { 3: 1 }], [760, { 3: 0 }]]));
+    await collect(PK, 2400, 'P6');
+    const w6 = psince(t6), l6 = w6[w6.length - 1];
+    check('P6. thin wall: jump + sideways toward it = vault over: lands on the far side on his feet (no flip)',
+      movesIn(w6).includes('vaultOver') && l6.s.hipX > CW.thin.x1 + 15 && near(pko(l6).ground, 0, 1) && !w6.some((x) => x.s.fallen) &&
+        !w6.some((x) => x.s.air && Math.abs(x.s.air.rot) > 1.5),
+      pdesc5(w6));
+
+    // ---- P7. running at the waist box = kong vault over it, landing on the far side still on his feet
+    const t7 = await tele(CW.kong.x0 - 380, 'P7tele');
+    await setAxes(PK, { 0: 1 });
+    await collect(PK, 2300, 'P7run');
+    await setAxes(PK, { 0: 0 });
+    await collect(PK, 900, 'P7stop');
+    const w7 = psince(t7), l7 = w7[w7.length - 1];
+    const topped7 = w7.some((x) => pko(x).on === CW.kong.id && pko(x).move !== 'kong');
+    check(`P7. running at the kong box (${CW.kong.top} px): kong vault over it, lands on the far side on his feet`,
+      movesIn(w7).includes('kong') && l7.s.hipX > CW.kong.x1 + 40 && near(pko(l7).ground, 0, 1) && !w7.some((x) => x.s.fallen) && !topped7,
+      `stood on the box=${topped7}; ${pdesc5(w7)}`);
+
+    // ---- P8. walking off a platform edge drops and lands: the high ledge (roll), the long box
+    const t8 = await tele(CW.ledge.x1 - 120, 'P8tele');
+    const s8 = await latest(PK, 'P8on');
+    await setAxes(PK, { 0: 0.6 });
+    await collect(PK, 2300, 'P8roll');
+    await setAxes(PK, { 0: 0 });
+    await collect(PK, 900, 'P8stop');
+    const w8 = psince(t8), l8 = w8[w8.length - 1];
+    const t8b = await tele(CW.long.x1 - 80, 'P8btele');
+    const s8b = await latest(PK, 'P8bon');
+    await setAxes(PK, { 0: 0.4 });
+    await collect(PK, 1700, 'P8b');
+    await setAxes(PK, { 0: 0 });
+    await collect(PK, 900, 'P8bstop');
+    const w8b = psince(t8b), l8b = w8b[w8b.length - 1];
+    check(`P8. walking off a platform edge: off the high ledge (${CW.ledge.top} px) = drop + parkour roll, off the long box (${CW.long.top} px) = drop and land; on his feet`,
+      near(pko(s8).ground, CW.ledge.top, 3) && w8.some((x) => x.s.airborne) && movesIn(w8).includes('roll') && near(pko(l8).ground, 0, 1) && !w8.some((x) => x.s.fallen) &&
+        near(pko(s8b).ground, CW.long.top, 3) && w8b.some((x) => x.s.airborne) && near(pko(l8b).ground, 0, 1) && !w8b.some((x) => x.s.fallen),
+      `ledge: ${pdesc5(w8)}\n        long box: ${pdesc5(w8b)}`);
+
+    // ---- P9. no body point inside an obstacle, through every P run
+    const pen = await PK.page.evaluate(() => window.__pen);
+    check('P9. nothing passes through an obstacle: no body point more than 2.5 px inside a block in any frame of P1-P8',
+      pen && pen.frames > 200 && pen.n === 0,
+      `frames checked: ${pen && pen.frames}; points inside: ${pen && pen.n}; deepest: ${pen && pen.info ? pen.info : 'none'}`);
+    await PK.page.evaluate(() => { window.__pen.on = false; });
+    }
 
     // ================= 360 px wide page =================
     const M = await openPage(browser, true, { width: 360, height: 740 });
