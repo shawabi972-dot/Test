@@ -127,15 +127,20 @@ read().fight = {
   source: 'switch'|'keyboard'|'none', switchSet: bool,
   aim: { x, y },            // right stick: x = calibrated move axis, y = calibrated aimY axis; -1..1, right +x, UP +y
   charge: 0..1,             // live wind-up: how far the right stick is held BACK (opposite to the facing set below)
+  preview: null|'straight'|'uppercut'|'haymaker', // the type the punch being loaded/thrown would be right now
   punch: { count, type: 'straight'|'uppercut'|'haymaker', power: 0.25..1, windup: 0..1, ms }, // count +1 per throw
   trail: [ { x, y, age } ]  // last ~600 ms of aim samples (age in ms) for the HUD gesture pad
 }
 StickInput.setFacing(f)     // game.js calls this every frame in fight mode (f = +1 facing right, -1 left)
 Gesture (relative xr = aim.x * facing): BACK zone xr <= -0.5, FORWARD zone xr >= 0.5. In BACK = chambered (charge
-from depth). Leaving BACK starts a throw; reaching FORWARD within ~450 ms fires it; type from the path between:
+from depth). Leaving BACK starts a throw; reaching FORWARD fires it; type from the path between:
 dipped to y <= -0.45 => uppercut, rose to y >= +0.45 => haymaker (if both, the bigger excursion), else straight.
-Power from speed of the throw, wind-up depth and forward extension. Must come back to xr < 0.3 to re-arm.
-Quick jab: neutral (|xr| < 0.3) to FORWARD within ~120 ms = straight with windup 0. Slow drifts (> ~700 ms) don't punch.
+Throw speed is timed from leaving the wind-up (or from a bottom/top corner held >= 80 ms, which keeps the
+uppercut/haymaker type through a pause) to FORWARD, scaled to a full back->forward distance: <= 110 ms = full
+speed, slower falls off on a log scale, > 380 ms = a drift (no punch). Power = 0.25 + 0.75 * speed^1.5 *
+(0.7 + 0.2 * windup + 0.1 * extension). Must come back to xr < 0.3 to re-arm.
+Quick jab: centre (xr <= 0.15) to FORWARD within 75 ms (a centre->full flick up to ~350 ms) = straight with
+windup 0, weaker the slower it is. Slower = a drift, no punch.
 While fight.on: jumps are suppressed (jump.count does not change). move/com are still reported normally.
 Keyboard: F toggles fight mode (only when no switch is set or no pad is connected); J straight, K uppercut, L haymaker
 (Shift = full power, else 0.7).

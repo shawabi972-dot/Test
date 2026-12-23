@@ -406,6 +406,7 @@
       on: fightOn, source: fsrc, switchSet: swSet,
       aim: { x: noNegZero(aimX), y: noNegZero(aimY) },
       charge: punching ? chargeOf(xr, aimY) : 0,
+      preview: punching ? punchPreview() : null,
       punch: { count: pg.count, type: pg.type, power: pg.power, windup: pg.windup, ms: pg.ms,
                ago: pg.count ? Math.round(tNow - pg.lastT) : -1, speed: pg.speed, ext: pg.ext },
       trail: trailStep(tNow, punching, aimX, aimY)
@@ -484,15 +485,25 @@
   var P_TRANSIT_MAX_MS = 200;   // BACK edge -> FORWARD edge slower than this = a drift, not a punch
   var P_TRANSIT_FULL_MS = 90;   // ...this fast or faster = full speed
   var P_JAB_FROM = 0.15;        // a jab starts when the stick leaves the centre (xr <= 0.15)...
-  var P_JAB_MS = 60;            // ...and must reach FORWARD within this long (a ~150-250 ms centre->full flick)
+  var P_JAB_MS = 75;            // ...and must reach FORWARD within this long (a centre->full flick of up to ~350 ms; slower ones fire weaker)
   var P_SETTLE_MS = 45;         // after reaching FORWARD, wait at most this long for the full extension
   var P_GAP_MS = 200;           // no reads for this long (tab hidden): forget the gesture
   var P_TRAIL_MS = 600;
+  // Throw speed is timed from the moment the fist leaves the wind-up (the deepest back point, or a held
+  // bottom/top corner for an uppercut/haymaker) to the FORWARD edge, scaled to a full back-to-forward
+  // distance, so arcs and straights, deep and shallow wind-ups are judged alike.
+  var P_THROW_FULL_MS = 110;    // normalised time this fast or faster = full speed
+  var P_THROW_MAX_MS = 380;     // slower than this = a drift, not a punch (lazy throws under it fire weak)
+  var P_HOLD_MS = 80;           // the stick must rest in a corner this long for it to count as a held load
+  var P_LINGER_MS = 700;        // stuck in the middle this long (not in a corner): forget the throw
+  var P_CORNER_Y = 0.6, P_CORNER_X = 0.25; // holding the bottom/top here = a loaded uppercut/haymaker
   var pg = {
     state: 'idle', facing: 1, prev: null,
     restT: -1e9,                                        // armed: last moment at the centre
     minX: 0, depth: 0,                                  // chambered in BACK
     leaveT: 0, last: null, minY: 0, maxY: 0, jabT: -1e9, // throw in flight
+    goT: 0, cornerT: -1e9, cornerX: 0,                   // left the wind-up / last moment in a held corner
+    cIn: false, cAx: 0, cAy: 0, cAt: 0,                  // where/when the stick settled in the current corner
     kind: '', crossT: 0, sSpeed: 0, sWind: 0, sMs: 0, peakX: 0, peakR: 0, sMinY: 0, sMaxY: 0, // reached FORWARD
     count: 0, type: null, power: 0, windup: 0, ms: 0, speed: 0, ext: 0, lastT: -1e9,       // last punch thrown
     kbQueued: null, trail: [], justReached: false
@@ -513,8 +524,19 @@
   }
   function chargeOf(xr, y) { return clamp((backDepth(xr, y) - 0.05) / 0.9, 0, 1); }
   function speedFromMs(ms) { return clamp((P_TRANSIT_MAX_MS - ms) / (P_TRANSIT_MAX_MS - P_TRANSIT_FULL_MS), 0, 1); }
+  // Normalised throw time -> speed 0..1 on a log scale (110 ms = 1, ~200 ms = 0.58, ~280 ms = 0.34, 450 ms = 0).
+  function speedFromNorm(ms) {
+    if (!(ms > 0)) return 1;
+    return clamp(1 - Math.log(ms / P_THROW_FULL_MS) / Math.log(P_THROW_MAX_MS / P_THROW_FULL_MS), 0, 1);
+  }
+  // Time from leaving the wind-up to the FORWARD edge, scaled to the full -1 -> +0.5 distance.
+  function normThrowMs(dt, fromX) { return dt * 1.5 / Math.max(0.6, P_FWD - fromX); }
+  function typeOf(minY, maxY) {
+    var dip = minY <= P_DIP ? -minY : 0, rise = maxY >= P_RISE ? maxY : 0;
+    return !dip && !rise ? 'straight' : (dip >= rise ? 'uppercut' : 'haymaker');
+  }
 
-  function chamber(c) { pg.state = 'back'; pg.minX = c.x; pg.depth = backDepth(c.x, c.y); }
+  function chamber(c) { pg.state = 'back'; pg.minX = c.x; pg.depth = backDepth(c.x, c.y); pg.goT = c.t; pg.cornerT = -1e9; pg.cIn = false; }
   function reachForward(kind, ct, speed, wind, ms, c) {
     pg.state = 'settle'; pg.kind = kind; pg.justReached = true; pg.crossT = ct; pg.sSpeed = speed; pg.sWind = wind; pg.sMs = ms;
     pg.peakX = c.x; pg.peakR = Math.min(1, Math.sqrt(c.x * c.x + c.y * c.y));
@@ -528,12 +550,11 @@
       if (c.x >= P_FWD && r > pg.peakR) pg.peakR = r;
     }
     if (force || c.x >= 0.95 || c.x < pg.peakX - 0.03 || c.t - pg.crossT >= P_SETTLE_MS) {
-      var dip = pg.sMinY <= P_DIP ? -pg.sMinY : 0, rise = pg.sMaxY >= P_RISE ? pg.sMaxY : 0;
-      var type = !dip && !rise ? 'straight' : (dip >= rise ? 'uppercut' : 'haymaker');
+      var type = typeOf(pg.sMinY, pg.sMaxY);
       var E = clamp((Math.max(pg.peakX, 0.95 * pg.peakR) - P_FWD) / 0.45, 0, 1);
       var S = pg.sSpeed, W = pg.sWind;
-      // Speed matters most; wind-up and extension count more the faster the throw.
-      var power = 0.25 + 0.75 * (0.55 * S + (0.25 * W + 0.2 * E) * (0.4 + 0.6 * S));
+      // Speed decides it: a snappy throw with a full wind-up and full extension = 1.0, a lazy one ~0.3-0.4.
+      var power = 0.25 + 0.75 * Math.pow(S, 1.5) * (0.7 + 0.2 * W + 0.1 * E);
       firePunch(c.t, type, power, W, pg.sMs, S, E);
       pg.state = 'idle';
     }
@@ -566,7 +587,7 @@
       if (xr <= P_BACK) chamber(c);
       else if (xr >= P_FWD) {
         var ct = crossAt(p && p.x < P_FWD ? p : null, c, P_FWD), jab = ct - pg.restT;
-        if (jab <= P_JAB_MS) reachForward('jab', ct, speedFromMs(jab / (P_FWD - P_JAB_FROM)), 0, jab, c);
+        if (jab <= P_JAB_MS) reachForward('jab', ct, speedFromNorm(normThrowMs(jab, P_JAB_FROM)), 0, jab, c);
         else pg.state = 'idle';            // drifted forward: no punch; come back to the centre to re-arm
       }
     }
@@ -575,11 +596,12 @@
         var d = backDepth(xr, y);
         if (d > pg.depth) pg.depth = d;
         if (xr < pg.minX) pg.minX = xr;
+        if (xr <= pg.minX + 0.05) pg.goT = t;   // still at the deepest point: the throw hasn't started
       } else {                              // left BACK: the throw starts at the (interpolated) edge
         var a = p && p.x <= P_BACK ? p : null;
         var f = a ? clamp((P_BACK - a.x) / ((xr - a.x) || 1e-9), 0, 1) : 1;
         var ly = a ? a.y + f * (y - a.y) : y;
-        pg.state = 'throw'; pg.leaveT = a ? a.t + f * (t - a.t) : t;
+        pg.state = 'throw'; pg.leaveT = a ? a.t + f * (t - a.t) : t; pg.cIn = false;
         pg.last = { t: pg.leaveT, x: P_BACK, y: ly }; pg.minY = ly; pg.maxY = ly; pg.jabT = -1e9;
       }
     }
@@ -589,21 +611,32 @@
       else {
         if (xr <= P_JAB_FROM) pg.jabT = t;
         else if (b.x <= P_JAB_FROM) pg.jabT = crossAt(b, c, P_JAB_FROM);
+        // Holding the bottom (or top) of the gate = a loaded uppercut (or haymaker): the clock restarts when it leaves.
+        // Only a real pause counts: sweeping through the corner on the way round must not restart the clock.
+        var inCorner = Math.abs(y) >= P_CORNER_Y && xr < P_CORNER_X;
+        if (!inCorner) pg.cIn = false;
+        else {
+          if (!pg.cIn || Math.abs(xr - pg.cAx) + Math.abs(y - pg.cAy) > 0.12) { pg.cIn = true; pg.cAx = xr; pg.cAy = y; pg.cAt = t; }
+          if (t - pg.cAt >= P_HOLD_MS) { pg.cornerT = t; pg.cornerX = xr; }
+        }
         if (xr >= P_FWD) {
           var fr = b.x < P_FWD ? clamp((P_FWD - b.x) / ((xr - b.x) || 1e-9), 0, 1) : 0;
           var cy = b.y + fr * (y - b.y), cT = b.t + fr * (t - b.t);
           if (cy < pg.minY) pg.minY = cy;
           if (cy > pg.maxY) pg.maxY = cy;
-          var transit = Math.max(1, cT - pg.leaveT), jabMs = cT - pg.jabT;
+          var fromCorner = pg.cornerT > pg.goT;
+          var startT = fromCorner ? pg.cornerT : pg.goT, startX = fromCorner ? pg.cornerX : pg.minX;
+          var dtN = normThrowMs(Math.max(1, cT - startT), startX), jabMs = cT - pg.jabT;
           var W = clamp((pg.depth - 0.5) / 0.45, 0, 1);
-          if (transit <= P_TRANSIT_MAX_MS) reachForward('throw', cT, speedFromMs(transit), W, transit, c);
-          else if (jabMs <= P_JAB_MS) reachForward('jab', cT, speedFromMs(jabMs / (P_FWD - P_JAB_FROM)), 0, jabMs, c);
+          if (dtN <= P_THROW_MAX_MS) reachForward('throw', cT, speedFromNorm(dtN), W, cT - startT, c);
+          // Slow overall but snapped through at the end: still a throw, keeping its type and wind-up.
+          else if (jabMs <= P_JAB_MS) reachForward('throw', cT, speedFromNorm(normThrowMs(jabMs, P_JAB_FROM)), W, jabMs, c);
           else pg.state = 'idle';          // too slow: a drift, no punch
         } else {
           if (y < pg.minY) pg.minY = y;
           if (y > pg.maxY) pg.maxY = y;
           pg.last = c;
-          if (t - pg.leaveT > P_TRANSIT_MAX_MS + P_JAB_MS) {   // lingered in the middle: drop the throw
+          if (!inCorner && t - Math.max(pg.goT, pg.cornerT) > P_LINGER_MS) {   // lingered in the middle: drop the throw
             if (xr < P_REARM) { pg.state = 'armed'; pg.restT = xr <= P_JAB_FROM ? t : pg.jabT; }
             else pg.state = 'idle';
           }
@@ -613,6 +646,16 @@
     if (pg.state === 'settle' && pg.justReached) punchSettle(c);   // reached FORWARD on this very sample
     pg.justReached = false;
     pg.prev = c;
+  }
+
+  // Which punch is being formed right now (for the HUD): null when nothing is loaded or in flight.
+  function punchPreview() {
+    var c = pg.prev;
+    if (!c) return null;
+    if (pg.state === 'back') return typeOf(Math.min(c.y, 0), Math.max(c.y, 0));
+    if (pg.state === 'throw') return typeOf(Math.min(pg.minY, c.y), Math.max(pg.maxY, c.y));
+    if (pg.state === 'settle') return typeOf(pg.sMinY, pg.sMaxY);
+    return null;
   }
 
   // Last ~600 ms of the right stick, for the HUD's gesture pad (x right +, y up +, age in ms).
@@ -1823,7 +1866,8 @@
     RUN_AT: RUN_AT,
     JUMP: { LOAD_Y: JUMP_LOAD_Y, RISE: JUMP_RISE, TOP_Y: JUMP_TOP_Y, WINDOW_MS: JUMP_WINDOW_MS },
     PUNCH: { BACK: P_BACK, FWD: P_FWD, REARM: P_REARM, DIP: P_DIP, RISE: P_RISE, TRANSIT_MAX_MS: P_TRANSIT_MAX_MS,
-             TRANSIT_FULL_MS: P_TRANSIT_FULL_MS, JAB_FROM: P_JAB_FROM, JAB_MS: P_JAB_MS, SETTLE_MS: P_SETTLE_MS },
+             TRANSIT_FULL_MS: P_TRANSIT_FULL_MS, JAB_FROM: P_JAB_FROM, JAB_MS: P_JAB_MS, SETTLE_MS: P_SETTLE_MS,
+             THROW_FULL_MS: P_THROW_FULL_MS, THROW_MAX_MS: P_THROW_MAX_MS, CORNER_Y: P_CORNER_Y, HOLD_MS: P_HOLD_MS },
     init: init,
     read: read,
     setFacing: setFacing,

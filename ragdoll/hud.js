@@ -691,6 +691,7 @@
       thrown: num(f.thrown, NaN), landed: num(f.landed, NaN),
       combo: Math.max(0, Math.floor(num(f.combo, 0))),
       charge: clamp(num(fi.charge, num(f.charge, 0)), 0, 1),
+      preview: okType(fi.preview),                       // punch being formed right now (input.js), or null
       aim: isFinite(ax) && isFinite(ay) ? { x: clamp(ax, -1, 1), y: clamp(ay, -1, 1) } : null,
     };
   }
@@ -839,20 +840,18 @@
     ctx.restore();
   }
 
-  // Body pad config for fight mode: lean (+ toward the bag) and duck from state.fight, Power meter.
+  // Body pad config for fight mode: lean (+ toward the bag) and duck from state.fight, live Wind-up meter.
   function fightPanelCfg(d, F) {
     let bx = d.bX, by = d.bY;
     if (isFinite(F.lean)) bx = clamp(F.lean, -1, 1) * F.face;
     if (isFinite(F.duck)) by = F.duck > 0.02 ? -clamp(F.duck, 0, 1) : Math.max(0, isFinite(d.bY) ? d.bY : 0);
     if (!isFinite(bx) && isFinite(by)) bx = 0;
     if (!isFinite(by) && isFinite(bx)) by = 0;
-    const p = F.punch && F.punch.type && F.punch.phase !== 'chamber' && isFinite(F.punch.power) ? F.punch.power
-      : (F.lastPunch && isFinite(F.lastPunch.power) ? F.lastPunch.power : NaN);
     return {
       label: 'Body', dir: F.face, dirLabels: ['bag', 'away'], arrow: F.face, bottomLabel: 'duck',
       bx, by, panelAlpha: 0.95,
-      meter: { label: 'Power', value: p, color: v => mix(C_WHITE, C_ACCENT, v), warnAt: NaN,
-        best: FT.bestPower > 0 ? FT.bestPower : NaN },
+      meter: { label: 'Wind-up', value: F.charge > 0.01 ? F.charge : 0, color: v => mix(C_WHITE, C_ACCENT, v), warnAt: NaN,
+        best: NaN },
     };
   }
 
@@ -948,8 +947,10 @@
     ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
 
-    // ghost of the last recognised gesture: bright when new, settles to a faint reminder
-    if (FT.ghostType) {
+    // ghost of the punch being formed (live preview), else of the last recognised gesture: bright when
+    // new, settling to a faint reminder
+    if (F.preview) drawGhost(ctx, F.preview, X, Y, SP, 0.9);
+    else if (FT.ghostType) {
       const a = reduceMotion ? 0.7 : clamp(1 - (t - FT.ghostAt) / 2200, 0.35, 0.95);
       drawGhost(ctx, FT.ghostType, X, Y, SP, a);
     }

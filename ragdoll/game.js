@@ -914,9 +914,11 @@
       duck: { pel: [-8, 30], torso: 0.53, head: 0.06, lf: { heel: 0 }, rf: { heel: 2 }, lh: [-9, -3], rh: [-1, -2] },
       tall: { pel: [0, -5], torso: -0.08, head: -0.1, lf: { heel: 5 }, rf: { heel: 5 }, lh: [0, -2], rh: [0, -1] },
     },
+    // the live wind-up of a straight (stick held back): the shoulders turn away (neck back), the weight
+    // settles on the rear foot (lead heel up), the fist cocks back by the chest with the elbow out behind
     CHAMBER: {
-      lead: { pel: [-2, 1], torso: -0.05, head: 0.02, rf: { heel: -2 }, lh: [19, 3], rh: [15, -10] },
-      rear: { pel: [-6, 2], torso: -0.14, head: -0.03, rf: { heel: -3 }, lf: { heel: 1 }, lh: [44, -12], rh: [16, 4] },
+      lead: { pel: [-7, 3], torso: -0.13, head: -0.1, lf: { heel: 3 }, rf: { heel: -3 }, lh: [5, 15], rh: [17, -10] },
+      rear: { pel: [-8, 3], torso: -0.16, head: -0.1, lf: { heel: 2 }, rf: { heel: -3 }, lh: [40, -12], rh: [-3, 15] },
     },
     MOVES: {
       jab: {
@@ -993,13 +995,32 @@
   const F_SCENE = 0.4;           // s scene crossfade outdoors <-> gym
   const F_DECEL = 850;           // stepping in at speed: he brakes to a stop at this rate
   const F_NEAR = 55, F_FAR = 260;      // stance origin to the bag's surface: closest (guard gloves just off it) / furthest
+  const F_JAM = 12;              // a step in after a bag that has swung away may take him this much closer (given back after)
   const F_HIT_R = 8;             // glove radius for the bag (drawn about the same)
   const F_BUMP = 35;             // the bag swinging back at him faster than this (px/s) staggers him (leaning: 10..20)
   const HAND_MIN = 16.5, REACH_SAFE = 57.5;
   const ARMS = { lead: [EA, HA], rear: [EB, HB] };
-  // effective kg behind the fist (the weight behind it: legs, hips and shoulders for the big ones)
-  const PUNCH_MASS = { jab: 2.3, cross: 3.2, leadUppercut: 3.6, rearUppercut: 4.0, leadHaymaker: 3.9, rearHaymaker: 4.3 };
-  const FOLLOW = { straight: [2, 17], uppercut: [8, 9], haymaker: [13, 14] };   // drive-through px at full power [lead, rear]
+  // What a punch gives the bag, at full power. m: effective kg behind the fist at the snap (sets the force the
+  // HUD shows); push: the drive on through the leather afterwards (kg px/s), legs and hips behind it, which is
+  // what really swings a 35 kg bag. Tuned so that from a bag at rest a jab moves it ~3 deg, a cross ~9, an
+  // uppercut ~9.5 and a haymaker ~17; the rear hand hits ~1.4x harder than the lead.
+  // v: the fist's speed into the bag (px/s) at full power, as the springs deliver it; a fist that happens to
+  // meet the leather a little early or late in its travel, or comes from the guard instead of a wind-up (the
+  // power already says so), isn't a different punch, so the strike's weight is scaled against its speed
+  // (a bag running away from the fist still takes less: that is the closing speed, not the fist's).
+  const PUNCH = {
+    jab: { m: 0.88, push: 0, v: 1150 }, cross: { m: 1.05, push: 1650, v: 1450 },
+    leadUppercut: { m: 1.6, push: 850, v: 900 }, rearUppercut: { m: 2.0, push: 450, v: 950 },
+    leadHaymaker: { m: 1.7, push: 3800, v: 1300 }, rearHaymaker: { m: 2.25, push: 2650, v: 1250 },
+  };
+  const PUSH_V = 420;            // px/s: a bag already moving off faster than the fist can follow isn't pushed
+  const SWING_CAP = 23;          // deg: past this the push fades out (a flurry tops out ~25 deg)
+  // the extension at full power, against the motion design's timing (the stick has already done the
+  // wind-up, so the fist is on its way at once); a lazy punch goes out slower (powK)
+  const EXT_K = { straight: 0.66, uppercut: 0.58, haymaker: 0.52 };
+  const powK = p => 0.32 + 0.68 * Math.pow(clamp(p, 0.25, 1), 0.75);   // 1 at full power, 0.84 at 0.7, 0.6 at 0.3
+  const F_REACH = { min: -12, hip: 7, step: 22 };   // reach adjust (px): shortened .. hips .. a step in
+  const FOLLOW = { straight: [2, 6], uppercut: [4, 5], haymaker: [5, 6] };   // the glove sinks in this far (px) at full power [lead, rear]
   const lerp2 = (a, b, u) => [lerp(a[0], b[0], u), lerp(a[1], b[1], u)];
   const easeOut2 = u => { u = clamp(u, 0, 1); return 1 - (1 - u) * (1 - u); };
   const FP_EASE = {
@@ -1018,7 +1039,14 @@
   let hitStop = 0, fShakeT = 0, fShakeA = 0, fSnap = null;
   let stumbleT = 0, extremeT = 0, fBusy = 0;
   let cur = null, punQ = null, stag = null, lastPose = null;
-  const shuf = { dir: 0, u: 0, L: 0, period: 0.24 };
+  const shuf = { dir: 0, u: 0, L: 0, period: 0.24, give: false };
+  // a step in with a punch at a bag that has swung out of range: { L, t, tLead, tRear } (lead foot, then rear)
+  let pstep = null;
+  // the live wind-up's uppercut / haymaker load (the stick dipped / rose while wound up), held through the throw
+  let preT = null, preK = 0;
+  let gNeckX = null;             // world x of the guard's shoulders this step (without the live wind-up)
+  let stepped = 0;               // px he has stepped in after the bag with his punches (given back as it returns)
+  let fIdleT = 0;                // s since his last punch finished
   // fight-mode arm springs, per point (0 = the normal GAIN): both arms stiffer on guard, the
   // punching arm much stiffer while it throws
   const fKp = new Float64Array(N), fKd = new Float64Array(N), fVl = new Float64Array(N);
@@ -1046,11 +1074,12 @@
     rf: { x: v[7], heel: v[8], lift: v[9] }, lh: [v[10], v[11]], rh: [v[12], v[13]] });
   const fpFwd = p => 0.7 + 0.3 * clamp(p, 0.25, 1);    // forward travel (the reach) shrinks less with power...
   const fpBodyK = p => 0.4 + 0.6 * clamp(p, 0.25, 1);  // ...than dips, heel pivot and head
-  function fpTimeScale(ph, power, windup, wk) {
+  // skip: how much of the chamber is already done (a held wind-up, or the live preview of this very punch)
+  function fpTimeScale(ph, power, skip, type) {
     const p = clamp(power, 0.25, 1);
     switch (ph) {
-      case 'chamber': return (0.6 + 0.4 * p) * (1 - (wk == null ? 0.85 : wk) * clamp(windup || 0, 0, 1));
-      case 'extend': return 1.25 - 0.4 * p;    // harder = faster out (the design's 1.2 - 0.2p, ~15% quicker at full power)...
+      case 'chamber': return (0.6 + 0.4 * p) * (1 - clamp(skip || 0, 0, 0.92));
+      case 'extend': return (EXT_K[type] || 1) / powK(p);   // harder = faster out (~1.6x quicker than a lazy one)...
       case 'impact': return 0.4 + 0.6 * p;     // ...sits in longer...
       case 'retract': return 0.85 + 0.15 * p;  // ...and takes longer to recover
       default: return 1;
@@ -1086,26 +1115,29 @@
     P.lf.heel = Math.max(0, P.lf.heel); P.rf.heel = Math.max(0, P.rf.heel);
     return P;
   }
-  function fpTimeline(M, power, windup) {
+  function fpTimeline(M, power, skip) {
     const out = [];
     let tPrev = 0, tsPrev = 0;
     for (const k of M.keys) {
-      const ts = tsPrev + (k.t - tPrev) * fpTimeScale(k.ph, power, windup, M.windupSkip);
+      const ts = tsPrev + (k.t - tPrev) * fpTimeScale(k.ph, power, skip, M.type);
       out.push({ k, ts });
       tPrev = k.t; tsPrev = ts;
     }
     return out;
   }
-  // adj: extra hip drive (px) on the extend / impact keys, so a punch reaches a bag a little out of range
+  // adj { hip, hand }: on the extend / impact keys, extra hip drive (px) so a punch reaches a bag a little
+  // out of range, and a shorter arm (hand < 0) for one that has come too close
   function fpKeyPose(S, G, k, power, windup, isFirst, M, adj) {
     if (isFirst) return fpClone(S);
     const P = fpClone(G), kf = fpFwd(power), kb = fpBodyK(power);
+    const ah = adj && (k.ph === 'extend' || k.ph === 'impact') ? adj : null;
     if (k.pel) P.pel[1] += k.pel[1] * kb;
-    if (k.pel || adj) P.pel[0] += (k.pel ? k.pel[0] * kf : 0) + (k.ph === 'extend' || k.ph === 'impact' ? adj : 0);
+    if (k.pel || ah) P.pel[0] += (k.pel ? k.pel[0] * kf : 0) + (ah ? ah.hip : 0);
     if (k.torso) P.torso += k.torso * kf;
     fpAdd(P, { head: k.head, lf: k.lf, rf: k.rf }, kb);
     P.lh = k.lh === 'G' || !k.lh ? G.lh.slice() : k.lh.slice();
     P.rh = k.rh === 'G' || !k.rh ? G.rh.slice() : k.rh.slice();
+    if (ah && ah.hand && M) { const hk = M.arm === 'lead' ? 'lh' : 'rh'; P[hk][0] += ah.hand; }
     if (k.ph === 'chamber') {
       // a weaker punch loads less; a straight out of a held wind-up loads from the wind-up itself
       const c = 0.55 + 0.45 * clamp(power, 0.25, 1);
@@ -1125,7 +1157,7 @@
   }
   // a move tMs after it started: S = the pose it started from, G = the live guard it works on
   function fpSample(M, tMs, power, windup, G, S, TL, adj) {
-    const V = TL.map((e, i) => fpCH(fpKeyPose(S, G, e.k, power, windup, i === 0, M, adj || 0)));
+    const V = TL.map((e, i) => fpCH(fpKeyPose(S, G, e.k, power, windup, i === 0, M, adj || null)));
     const T = TL.map(e => e.ts), n = TL.length, end = T[n - 1];
     if (tMs >= end) return { pose: fpUNCH(V[n - 1]), phase: 'done', u: 1 };
     if (tMs <= 0) return { pose: fpUNCH(V[0]), phase: TL[1].k.ph, u: 0 };
@@ -1205,6 +1237,51 @@
   // from his shoulders to the bag's surface, along his facing
   function bagDistNow() { return (bagNowX() - face * bagR - px[NECK]) * face; }
 
+  // The bag's shape right now, for the fighter's own geometry (what of him it overlaps, how far its near
+  // side is at a height and how fast that moves): the leather's axis, top -> bottom, from Arena.state(),
+  // this step's and the last step's. Read once per step, after the bag moved.
+  let bagG = null, bagGP = null, bagCornerR = 8, bagW2 = 9.1;
+  function bagGeomStep() {
+    const s = arenaActive() ? aCall('state') : null;
+    const ok = s && s.active !== false && s.top && s.bottom && [s.top.x, s.top.y, s.bottom.x, s.bottom.y].every(Number.isFinite) &&
+      Math.abs(s.bottom.y - s.top.y) > 20;
+    const g = ok ? { tx: s.top.x, ty: s.top.y, bx: s.bottom.x, by: s.bottom.y } : null;
+    bagGP = g && bagG ? bagG : g; bagG = g;
+  }
+  // signed distance from (x, y) to the leather (< 0 inside) and the outward normal
+  function bagSD(Gm, x, y, out) {
+    const ax = Gm.bx - Gm.tx, ay = Gm.by - Gm.ty, L = Math.hypot(ax, ay) || 1, ux = ax / L, uy = ay / L;
+    const rx = x - (Gm.tx + Gm.bx) / 2, ry = y - (Gm.ty + Gm.by) / 2;
+    const s = rx * ux + ry * uy, n = -rx * uy + ry * ux;
+    const RC = bagCornerR, qs = Math.abs(s) - (L / 2 - RC), qn = Math.abs(n) - (bagR - RC);
+    let d, gs, gn;
+    if (qs > 0 && qn > 0) { const l = Math.hypot(qs, qn); d = l - RC; gs = qs / l; gn = qn / l; }
+    else if (qs > qn) { d = qs - RC; gs = 1; gn = 0; }
+    else { d = qn - RC; gs = 0; gn = 1; }
+    if (s < 0) gs = -gs;
+    if (n < 0) gn = -gn;
+    out.d = d; out.nx = gs * ux - gn * uy; out.ny = gs * uy + gn * ux;
+    // the leather's own velocity there (this step's pose against the last one)
+    out.vx = 0; out.vy = 0;
+    if (bagGP && bagGP !== Gm) {
+      const bx_ = bagGP.bx - bagGP.tx, by_ = bagGP.by - bagGP.ty, L2 = Math.hypot(bx_, by_) || 1, vx_ = bx_ / L2, vy_ = by_ / L2;
+      const qx = (bagGP.tx + bagGP.bx) / 2 + s * vx_ - n * vy_, qy = (bagGP.ty + bagGP.by) / 2 + s * vy_ + n * vx_;
+      out.vx = (x - qx) / DT; out.vy = (y - qy) / DT;
+    }
+    return out;
+  }
+  // world x of the bag's near side (toward him) at height y, t s from now (a pendulum about where it hangs)
+  function bagFaceX(Gm, y) {
+    const k = (y - Gm.ty) / ((Gm.by - Gm.ty) || 1), c = Math.cos(Math.atan2(Gm.bx - Gm.tx, Gm.by - Gm.ty));
+    return Gm.tx + clamp(k, 0.07, 0.93) * (Gm.bx - Gm.tx) - face * bagR / Math.max(0.5, c);
+  }
+  function bagFaceAt(y, t) {
+    const rest = bagX - face * bagR;
+    if (!bagG) return rest;
+    const x0 = bagFaceX(bagG, y), v = clamp((x0 - bagFaceX(bagGP || bagG, y)) / DT, -600, 600);
+    return x0 + v * t - 0.5 * bagW2 * (x0 - rest) * t * t;
+  }
+
   // ---- switching ----
   function enterFight() {
     mode = 'fight'; modeT = 0;
@@ -1216,11 +1293,18 @@
     const G = FPD.GUARD;
     fBase = px[PELV] - face * G.pel[0];
     bagR = bagRadius();
+    {
+      const A = arena(), B = A && A.BAG ? A.BAG : {};
+      const c = Number(B.cornerRadius), T = Number(B.period);
+      bagCornerR = c > 0 && c < bagR ? c : 8;
+      bagW2 = T > 0.5 && T < 10 ? (TAU / T) * (TAU / T) : 9.1;
+    }
     bagX = fBase + stopD + face * (G.pel[0] + Math.sin(G.torso) * LEN.torso + FPD.BAG.dist + bagR);
     aCall('enter', { x: bagX, face });
+    bagG = null; bagGP = null; bagGeomStep();
     fpCount = input.fpc;           // a punch count already there is not a punch
     cur = null; punQ = null; stag = null; chamberS = 0; stumbleT = 0; extremeT = 0; nextArm = 'lead'; fSnap = null;
-    shuf.dir = 0; shuf.u = 0;
+    shuf.dir = 0; shuf.u = 0; pstep = null; preT = null; preK = 0; stepped = 0; fIdleT = 0; bagComing = 0;
     if (fightW === 0) {
       fLeanS = clamp(input.cx * face, -1, 1); fDuckS = Math.max(0, -input.cy); fTallS = Math.max(0, input.cy);
       fGoalPrev = null; fHipPrev = null; lastPose = null;
@@ -1231,7 +1315,7 @@
     mode = 'walk'; modeT = 0;
     aCall('exit');
     cur = null; punQ = null; stag = null; chamberS = 0; hitStop = 0; stumbleT = 0; fBusy = 0; fSnap = null;
-    shuf.dir = 0; shuf.u = 0;
+    shuf.dir = 0; shuf.u = 0; pstep = null; preT = null; preK = 0; bagG = null; bagGP = null;
     vCmd = 0; aCmd = 0; base = px[PELV] - shiftX;
     jLastCount = input.jc; jQueue = 0;
     leanArmed = false; graceT = GRACE;   // a lean held from the stance mustn't floor him the moment he walks
@@ -1261,28 +1345,116 @@
   function startPunch(req) {
     const arm = nextArm;
     nextArm = arm === 'lead' ? 'rear' : 'lead';
-    const M = moveOf(req.type, arm);
+    const M = moveOf(req.type, arm), name = FPD.BY_TYPE[req.type][arm], p = clamp(req.p, 0.25, 1);
     const wind = clamp(Math.max(req.windup || 0, chamberS), 0, 1);
-    const TL = fpTimeline(M, req.p, wind);
+    // how much of the chamber is already done: a straight out of a held wind-up; an uppercut or haymaker
+    // whose load the live wind-up has been showing (the stick went through the bottom / over the top)
+    const pre = preT === req.type ? preK : 0;
+    // (a straight thrown straight from the guard still loads a little, but quicker than the design's chamber)
+    const skip = req.type === 'straight' ? Math.max(0.9 * wind, 0.45) : Math.max((M.windupSkip || 0) * wind, 0.92 * pre);
+    const TL = fpTimeline(M, p, skip);
     let tExt = 0;
     for (const e of TL) if (e.k.ph === 'extend') tExt = e.ts;
     const rec = { type: req.type, arm, power: req.p, landed: false, newtons: 0, t: performance.now() / 1000 };
+    const PM = PUNCH[name] || { m: 2, push: 0 };
     cur = {
-      type: req.type, arm, M, p: req.p, w: wind, TL, end: TL[TL.length - 1].ts / 1000, tExt: tExt / 1000,
+      type: req.type, arm, M, p, w: wind, TL, end: TL[TL.length - 1].ts / 1000, tExt: tExt / 1000,
       t: 0, phase: 'chamber', u: 0, S: lastPose ? fpClone(lastPose) : fpClone(FPD.GUARD),
-      // a bag a little out of range: the hips drive further into the punch (or less when it's close)
-      adj: arenaActive() ? clamp(bagDistNow() - FPD.BAG.dist, -6, 8) : 0,
+      // reach: where the bag will be when the fist gets there (it swings): the hips drive further, past
+      // that the lead foot steps in; one that has come too close is thrown shorter
+      neck0: gNeckX === null ? px[NECK] : gNeckX, yHit: py[NECK] + (req.type === 'uppercut' ? -4 : -16),
+      reach: 0, adj: { hip: 0, hand: 0 }, aim: moveReach(M, p),
       landed: false, hold: null, done: false, rec,
-      mass: (PUNCH_MASS[FPD.BY_TYPE[req.type][arm]] || 3) * (0.7 + 0.3 * req.p) * (1 + 0.12 * Math.max(0, fLeanS)),
+      // power is speed (the extension above) and weight: a lazy punch has less of the body behind it
+      mass: PM.m * (0.25 + 0.75 * p) * (1 + 0.1 * Math.max(0, fLeanS)), vRef: (PM.v || 900) * (0.4 + 0.6 * powK(p)),
+      push: PM.push * (0.15 + 0.85 * p) * (1 + 0.1 * Math.max(0, fLeanS)),
     };
-    chamberS = 0;
+    trackReach(0);
+    chamberS = 0; preK = 0; preT = null;
     fThrown++;
     fLastPunch = rec;      // the HUD's punch card: one object (type, arm, power, t) for the whole punch
+  }
+
+  // How far in front of the guard's shoulders a move's glove reaches at the end of its extension, at power
+  // p (a lazier punch drives its hips and lean forward less). It is aimed to meet the bag F_SPARE short of
+  // that, while the fist is still travelling fast rather than with the arm already locked out.
+  const F_SPARE = 10;
+  function moveReach(M, p) {
+    let k = null;
+    for (const e of M.keys) if (e.ph === 'extend') k = e;
+    if (!k) return FPD.BAG.dist + F_SPARE;
+    const g = FPD.GUARD.torso, kf = fpFwd(p), hk = M.arm === 'lead' ? 'lh' : 'rh';
+    const fwd = (k.pel ? k.pel[0] * kf : 0) + LEN.torso * (Math.sin(g + (k.torso || 0) * kf) - Math.sin(g));
+    const hand = Array.isArray(k[hk]) ? fpClampHand(k[hk])[0] : FPD.GUARD[hk][0];
+    return fwd + hand + F_HIT_R;
+  }
+  // The punch follows the bag until it's committed (the last third of the extension): the gap at the moment
+  // the fist gets there, from the guard's shoulders where the punch started.
+  function trackReach(dt) {
+    if (!cur || cur.landed || !arenaActive()) return;
+    const left = cur.tExt - cur.t;
+    if (dt > 0 && left < 0.33 * cur.tExt) return;
+    const gap = (bagFaceAt(cur.yHit, Math.max(0, left)) - cur.neck0) * face;
+    const want = clamp(gap - (cur.aim - F_SPARE), F_REACH.min, F_REACH.hip + F_REACH.step);
+    cur.reach = dt > 0 ? approach(cur.reach, want, 350 * dt) : want;
+    const r = cur.reach;
+    cur.adj.hip = clamp(r, -4, F_REACH.hip);
+    cur.adj.hand = Math.min(0, r + 4);
+    // out of range: a step in, the lead foot landing as the fist does (never closer than F_NEAR to where
+    // the bag hangs, and not on top of a shuffle)
+    let L = Math.max(0, r - F_REACH.hip);
+    const near = (bagX - face * bagR - fBase) * face;
+    L = Math.min(L, F_REACH.step, near - (F_NEAR - F_JAM - 1));
+    if (pstep && pstep.t < pstep.tLead * 0.6) pstep.L = Math.max(pstep.L, L);
+    else if (!pstep && L >= 3) {
+      // a step back he was taking to give the bag room is cut short: the punch goes after it instead
+      if (shuf.dir < 0 && shuf.give) {
+        const d = shuf.L * smooth(shuf.u);
+        fBase -= face * d; stepped += shuf.L - d; shuf.dir = 0; shuf.u = 0; shuf.give = false;
+      }
+      // (the lead foot lands a little before the fist does, so the hips are behind it when it gets there)
+      if (!shuf.dir) pstep = { L, t: 0, tLead: Math.max(0.04, 0.75 * (cur.tExt - cur.t)), tRear: 0.14 };
+    }
+  }
+  function stepStepIn(dt) {
+    if (!pstep) return;
+    pstep.t += dt;
+    if (pstep.t >= pstep.tLead + pstep.tRear) { fBase += face * pstep.L; stepped += pstep.L; pstep = null; }
+  }
+  // Rolling with the bag: having followed it in with his punches, he gives that ground back as it swings
+  // home at him (nothing on its way out, the stick not leaning in) instead of standing there to be bumped.
+  let bagComing = 0;             // smoothed speed of the bag's near side toward him (px/s)
+  function giveGround(dt) {
+    if (!bagG) return;
+    const y = py[NECK] - 16, x0 = bagFaceX(bagG, y), x1 = bagFaceX(bagGP || bagG, y);
+    bagComing += (-(x0 - x1) / DT * face - bagComing) * Math.min(1, dt * 10);
+    if (stepped < 3 || shuf.dir || pstep || stag || punQ || (cur && cur.phase !== 'retract') || fLeanS > 0.3 || chamberS > 0.25) return;
+    // the bag swinging home at him and about to be inside his range, or, once the flurry is over, him
+    // left jammed up closer than he'd stand to it
+    const soon = gNeckX === null ? FPD.BAG.dist : (bagFaceAt(y, 0.3) - gNeckX) * face;
+    const jammed = (bagX - face * bagR - fBase) * face < F_NEAR - 2 && fIdleT > 0.35;
+    if (!(bagComing > 20 && soon < FPD.BAG.dist - 2) && !jammed) return;
+    const L = Math.min(stepped, 16);
+    const before = shuf.dir;
+    startShuffle(-1, L, 0.2);
+    if (shuf.dir !== before) { stepped = Math.max(0, stepped - shuf.L); shuf.give = true; }
+  }
+  // the step in, on the stance pose: the lead foot slides in with the hips driving behind the punch, the
+  // rear foot follows once it has landed
+  function fpStepIn(G, S) {
+    const P = fpClone(G), e = FP_EASE.inOut;
+    const u1 = clamp(S.t / S.tLead, 0, 1), u2 = clamp((S.t - S.tLead) / S.tRear, 0, 1);
+    P.lf.x += S.L * e(u1); P.lf.lift += 2.5 * Math.sin(PI * u1);
+    P.rf.x += S.L * e(u2); P.rf.lift += 1.2 * Math.sin(PI * u2);
+    P.rf.heel += 3 * Math.sin(PI * Math.min(1, u1 * 1.2));
+    P.pel[0] += S.L * e(u1);
+    return P;
   }
 
   function stepPunch(dt) {
     if (cur) {
       cur.t += dt;
+      trackReach(dt);
       if (!cur.done && cur.t >= cur.tExt) {
         cur.done = true;
         // a big haymaker that finds nothing while he leans right over: he stumbles a step after it
@@ -1322,11 +1494,15 @@
     if (shuf.dir) {
       // a started step always finishes, so the feet are never left split
       shuf.u += dt / shuf.period;
-      if (shuf.u >= 1) { fBase += face * shuf.dir * shuf.L; shuf.dir = 0; shuf.u = 0; }
+      if (shuf.u >= 1) {
+        fBase += face * shuf.dir * shuf.L;
+        if (shuf.dir < 0 && !shuf.give) stepped = Math.max(0, stepped - shuf.L);
+        shuf.dir = 0; shuf.u = 0; shuf.give = false;
+      }
     }
     // past 0.6 of lean he shuffles that way: 8..18 px steps, ~33..95 px/s (shorter steps ducked)
     const al = Math.abs(fLeanS);
-    if (!shuf.dir && !stag && al > 0.6) {
+    if (!shuf.dir && !stag && !pstep && al > 0.6) {
       const k = clamp((al - 0.6) / 0.4, 0, 1), S = FPD.SHUFFLE;
       startShuffle(sgn(fLeanS), lerp(S.stepLen[0], S.stepLen[1], k) * (1 - 0.4 * fDuckS), lerp(S.period[0], S.period[1], k) / 1000);
     }
@@ -1337,6 +1513,15 @@
     // swing through the middle, so the fist stays cocked until the punch fires)
     const ch = input.fch;
     chamberS = ch > chamberS ? approach(chamberS, ch, dt * 9) : approach(chamberS, ch, dt * 2.6);
+    // the stick going down (up) while wound up loads an uppercut (haymaker): shown at once, and held for the
+    // throw, which comes back through the middle on its way forward
+    const ay = input.fay, want = Math.abs(ay) > 0.3 && chamberS > 0.15 ? (ay < 0 ? 'uppercut' : 'haymaker') : null;
+    if (want && want !== preT && (!preT || preK < 0.5 || Math.abs(ay) > 0.45)) { preT = want; preK = 0; }
+    if (preT) {
+      const k = want === preT ? Math.min(1, Math.abs(ay) / 0.45) * smooth(chamberS) : 0;
+      preK = k > preK ? approach(preK, k, dt * 30) : Math.max(k, preK - dt * 3);
+      if (preK <= 0) preT = null;
+    }
     if (input.fpc !== null) {
       if (fpCount === null) fpCount = input.fpc;
       else if (input.fpc !== fpCount) {
@@ -1350,7 +1535,7 @@
     if (fightW < 0.02) {
       // just squared up (or back up after a fall): the stance starts from where he stands
       fBase = px[PELV] - face * FPD.GUARD.pel[0];
-      shuf.dir = 0; shuf.u = 0; cur = null; stag = null; punQ = null;
+      shuf.dir = 0; shuf.u = 0; cur = null; stag = null; punQ = null; pstep = null; stepped = 0;
     }
     fightInput(dt);
     // left stick: lean toward (+) / away from the bag, duck, stand tall
@@ -1364,12 +1549,16 @@
     if (stag) {
       stag.t += dt;
       // the stagger stepped him back: the stance starts again from there
-      if (stag.t >= stag.end) { fBase -= face * stag.back * stag.k; stag = null; }
+      if (stag.t >= stag.end) { fBase -= face * stag.back * stag.k; stepped = Math.max(0, stepped - stag.back * stag.k); stag = null; }
     }
     stepShuffle(dt);
     stepPunch(dt);
+    stepStepIn(dt);
+    fIdleT = cur || punQ ? 0 : fIdleT + dt;
+    giveGround(dt);
     if (arenaActive()) {
-      if ((bagX - face * bagR - fBase) * face < F_NEAR - 1 && !shuf.dir && !stag) fBase = bagX - face * (bagR + F_NEAR);
+      const nearMin = stepped > 0 ? F_NEAR - F_JAM : F_NEAR;
+      if ((bagX - face * bagR - fBase) * face < nearMin - 1 && !shuf.dir && !stag && !pstep) fBase = bagX - face * (bagR + nearMin);
       if (Math.abs(bagX - px[PELV]) > 10 && sgn(bagX - px[PELV]) !== face) { face = sgn(bagX - px[PELV]); flipT = 0.3; }
     }
   }
@@ -1381,11 +1570,13 @@
     for (const i of [EA, HA, EB, HB]) fKp[i] = 0;
   }
 
-  // Close to the bag, the guard and a lean stop just short of where it hangs at rest: he doesn't lean
-  // on the leather (that would shove 35 kg about every step). A bag swinging back still reaches him.
+  // Close to the bag, the guard and a lean stop just short of where it hangs at rest (or further out, while
+  // it has swung away): he doesn't lean on the leather (that would shove 35 kg about every step). A bag
+  // swinging back at him still reaches him (giveToBag, fightContacts).
   function keepOffBag(P) {
     if (!arenaActive()) return P;
-    const surf = (bagX - face * bagR - fBase) * face;          // the resting bag's surface, stance frame
+    let surf = (bagX - face * bagR - fBase) * face;            // the resting bag's surface, stance frame
+    if (bagG) surf = Math.max(surf, (bagFaceX(bagG, py[NECK] - 10) - fBase) * face);
     const over = P.pel[0] + Math.sin(P.torso) * LEN.torso + Math.sin(P.head) * LEN.neck + 11 - (surf - 2);
     if (over > 0) { const d = over / (LEN.torso + LEN.neck); P.torso -= d; P.head -= d; }
     const room = surf - (P.pel[0] + Math.sin(P.torso) * LEN.torso) - F_HIT_R - 1;
@@ -1397,15 +1588,23 @@
   function fightPose() {
     const G = fpGuard(fLeanS, fTallS - fDuckS, simTime, 1 - 0.85 * fBusy);
     let B = keepOffBag(shuf.dir ? fpShuffle(G, shuf.u, shuf.dir, shuf.L) : G);
+    if (pstep) B = fpStepIn(B, pstep);
     if (stumbleT > 0) B.torso += 0.14 * Math.sin(PI * stumbleT / 0.4);
+    gNeckX = fBase + face * (B.pel[0] + Math.sin(B.torso) * LEN.torso);   // the guard's shoulders (punches start from here)
     // live wind-up of the next arm while the other one isn't on its way out; the stick going down
-    // previews an uppercut's dip, going up a haymaker's load
+    // previews an uppercut's load (hand dropped, knees dipped), going up a haymaker's (cocked overhead)
     if (chamberS > 0.001 && (!cur || cur.phase === 'retract') && !stag) {
-      B = fpChamber(B, nextArm, chamberS);
-      const ay = input.fay, pk = Math.min(1, Math.abs(ay) / 0.45) * smooth(chamberS);
-      const pv = moveOf(ay < 0 ? 'uppercut' : 'haymaker', nextArm), hk = nextArm === 'lead' ? 'lh' : 'rh';
-      const key = pv.keys[1];
-      if (pk > 0 && Array.isArray(key[hk])) B[hk] = lerp2(B[hk], key[hk], pk);
+      const B0 = B;
+      B = fpChamber(B0, nextArm, chamberS);
+      if (preT && preK > 0) {
+        const pv = moveOf(preT, nextArm), hk = nextArm === 'lead' ? 'lh' : 'rh';
+        const key = pv.keys[1], K = fpKeyPose(B0, B0, key, 1, 0, false, pv, null);
+        const vB = fpCH(B), vK = fpCH(K), kb = 0.75 * preK;
+        // the body leans into the load less than the hand does (it is still the guard until the throw)
+        const P_ = fpUNCH(vB.map((x, i) => lerp(x, vK[i], kb)));
+        if (Array.isArray(key[hk])) P_[hk] = lerp2(B[hk], key[hk], preK);
+        B = P_;
+      }
     }
     let P = B;
     if (stag) {
@@ -1462,6 +1661,14 @@
       const ik = fpArmIK(rx, ry);
       fTx[e] = nx + f * ik[0]; fTy[e] = ny + ik[1];
       fTx[h] = nx + f * ik[2]; fTy[h] = ny + ik[3];
+      // the arm hangs from the shoulder he really has: a hand target out of its reach would drag the whole
+      // body after it (a lunge on every punch that misses, and a reach nobody can plan a punch with)
+      const dxn = fTx[h] - px[NECK], dyn = fTy[h] - py[NECK], dn = Math.hypot(dxn, dyn);
+      if (dn > REACH_SAFE) {
+        const k2 = fpArmIK(f * dxn, dyn);
+        fTx[e] = px[NECK] + f * k2[0]; fTy[e] = py[NECK] + k2[1];
+        fTx[h] = px[NECK] + f * k2[2]; fTy[h] = py[NECK] + k2[3];
+      }
     }
     for (const [k, a, to, F] of [[KA, AA, TA, P.lf], [KB, AB, TB, P.rf]]) {
       const ft = fpFoot(F);
@@ -1469,6 +1676,41 @@
       fTx[to] = fBase + f * ft[2]; fTy[to] = ft[3];
       const [kx, ky] = legIK(hx, hy, fTx[a], fTy[a], faceS);
       fTx[k] = kx; fTy[k] = ky;
+    }
+    giveToBag();
+  }
+
+  // The swinging bag where his guard and body would be: they give way (the targets move out of the
+  // leather) instead of the muscles shoving 35 kg about every step. The fist on its way out is left alone
+  // (it is meant to hit), as is one sitting in its dent.
+  // [a, b, t (a..b), radius, points that move]
+  const GIVE_PTS = [
+    [HEAD, HEAD, 0, 11, [HEAD]], [NECK, NECK, 0, 9, [NECK, HEAD, EA, HA, EB, HB]],
+    [PELV, NECK, 0.7, 10, [NECK, HEAD, EA, HA, EB, HB]], [PELV, NECK, 0.4, 10, [NECK, HEAD, EA, HA, EB, HB]],
+    [NECK, EA, 0.6, 4, [EA, HA]], [EA, EA, 0, 5, [EA, HA]], [EA, HA, 0.5, 5, [EA, HA]], [HA, HA, 0, F_HIT_R, [HA]],
+    [NECK, EB, 0.6, 4, [EB, HB]], [EB, EB, 0, 5, [EB, HB]], [EB, HB, 0.5, 5, [EB, HB]], [HB, HB, 0, F_HIT_R, [HB]],
+  ];
+  const SD_ = { d: 0, nx: 0, ny: 0, vx: 0, vy: 0 };
+  function giveToBag() {
+    if (!bagG || !arenaActive()) return;
+    // the punching fist itself is left alone; its elbow and forearm still give (an overhand's elbow
+    // would otherwise follow the fist into the bag's top corner)
+    const busy = cur && (cur.phase === 'chamber' || cur.phase === 'extend' || cur.phase === 'impact') ? [ARMS[cur.arm][1]] : null;
+    for (let it = 0; it < 2; it++) {
+      for (const [a, b, t, r, mv] of GIVE_PTS) {
+        if (busy && a === busy[0] && b === busy[0]) continue;
+        const x = lerp(fTx[a], fTx[b], t), y = lerp(fTy[a], fTy[b], t);
+        bagSD(bagG, x, y, SD_);
+        // a little ahead of where the bag is going (it moves on during this step)
+        const ahead = Math.max(0, -(SD_.vx * SD_.nx + SD_.vy * SD_.ny)) * DT * 2;
+        const pen = r + 1 + ahead - SD_.d;
+        if (pen <= 0) continue;
+        const k = Math.min(pen, 30);
+        for (const i of mv) {
+          if (busy && busy.includes(i)) continue;
+          fTx[i] += SD_.nx * k; fTy[i] += SD_.ny * k;
+        }
+      }
     }
   }
 
@@ -1503,14 +1745,28 @@
     ox[i] = px[i] - vx * DT; oy[i] = py[i] - vy * DT;
   }
 
+  // The drive on through the bag after the snap (legs and hips behind the fist): one more, inelastic,
+  // exchange at the fist worth cur.push kg px/s. It's what swings a heavy bag (a jab, all snap, barely moves
+  // it). A bag already running away from him gets less of it (the fist can't follow it faster than
+  // PUSH_V), and the bag's swing is never driven past SWING_CAP.
+  function drivePush(c, away0) {
+    if (!(cur.push > 0)) return;
+    const s = aCall('state'), sw = s && Number.isFinite(s.swingDeg) ? s.swingDeg : 0;
+    let J = cur.push * clamp(1 - Math.max(0, away0) / PUSH_V, 0, 1);
+    J *= clamp(1 - (sw / SWING_CAP) * (sw / SWING_CAP), 0, 1);
+    if (J < 1) return;
+    const h = ARMS[cur.arm][1], m = 6, mb = Number(c.bagMass) > 0 ? Number(c.bagMass) : 20, dv = J * (1 / m + 1 / Math.min(mb, 200));
+    const bvx = Number(c.vx) || 0, bvy = Number(c.vy) || 0;
+    aCall('contact', { x: px[h] - c.nx * 1.5, y: py[h] - c.ny * 1.5 }, { x: bvx - c.nx * dv, y: bvy - c.ny * dv }, F_HIT_R, m, 'body');
+  }
+
   function punchLands(c) {
     const pw = clamp(Number(c.power) || 0, 0, 1);
     const [e, h] = ARMS[cur.arm];
     cur.landed = true;
     cur.hold = [px[h], py[h]];       // the fist stays where it hit for the impact, then comes back
-    // ...but a power punch drives on through the leather for a moment: that push, not the snap, is
-    // what swings a heavy bag (a jab barely moves it)
-    // (along the fist's own path: an uppercut drives up the leather rather than shoving the bag away)
+    // ...sinking into the leather a little, along its own path (an uppercut drives up the bag rather
+    // than shoving it away)
     let fdx = (px[h] - ox[h]) / DT, fdy = (py[h] - oy[h]) / DT;
     const fl = Math.hypot(fdx, fdy) || 1;
     fdx = 0.5 * fdx / fl - 0.5 * c.nx; fdy = 0.5 * fdy / fl - 0.5 * c.ny;
@@ -1541,28 +1797,57 @@
     fHitBy = { t: performance.now() / 1000, speed: Math.round(speed) };
     cur = null; punQ = null; chamberS = 0;      // a punch on its way is smothered
     if (shuf.dir) { fBase += face * shuf.dir * shuf.L * smooth(shuf.u); shuf.dir = 0; shuf.u = 0; }
+    if (pstep) { const d = pstep.L * smooth(pstep.t / (pstep.tLead + pstep.tRear)); fBase += face * d; stepped += d; pstep = null; }
   }
 
-  const BODY_PTS = [[HEAD, 11, 5], [NECK, 9, 10], [PELV, 10, 12], [EA, 5, 3], [EB, 5, 3]];
-  const lastGloveHit = { lead: null, rear: null };
+  // Him against the bag, sampled along the body and arms (the tilted bag catches forearms and chest, not
+  // just joints): [a, b, t (a..b), radius, kg, points pushed out]
+  const BODY_PTS = [
+    [HEAD, HEAD, 0, 11, 5, [HEAD]], [NECK, NECK, 0, 9, 10, [NECK]],
+    [PELV, NECK, 0.7, 10, 12, [NECK, PELV]], [PELV, NECK, 0.4, 10, 12, [NECK, PELV]], [PELV, PELV, 0, 10, 12, [PELV]],
+    [NECK, EA, 0.6, 4, 0.8, [EA]], [EA, EA, 0, 5, 0.8, [EA]], [EA, HA, 0.5, 5, 0.8, [EA, HA]],
+    [NECK, EB, 0.6, 4, 0.8, [EB]], [EB, EB, 0, 5, 0.8, [EB]], [EB, HB, 0.5, 5, 0.8, [EB, HB]],
+  ];
   function fightContacts(dt) {
     const A = arena();
     if (!A || typeof A.contact !== 'function' || !arenaActive()) return;
-    const hit = (i, r, m, kind) => {
-      try { return A.contact({ x: px[i], y: py[i] }, { x: (px[i] - ox[i]) / dt, y: (py[i] - oy[i]) / dt }, r, m, kind); } catch (err) { return null; }
-    };
+    const call = (x, y, vx, vy, r, m, kind) => { try { return A.contact({ x, y }, { x: vx, y: vy }, r, m, kind); } catch (err) { return null; } };
+    const hit = (i, r, m, kind) => call(px[i], py[i], (px[i] - ox[i]) / dt, (py[i] - oy[i]) / dt, r, m, kind);
     const ok = c => c && c.depth > 0 && Number.isFinite(c.nx) && Number.isFinite(c.ny) && Number.isFinite(c.depth);
-    // fists: a punch on its way out strikes; otherwise the gloves just rest against the bag
-    lastGloveHit.lead = lastGloveHit.rear = null;
+    // how fast the leather comes at a point of his (before any exchange), px/s
+    const toward = (x, y) => { if (!bagG) return 0; bagSD(bagG, x, y, SD_); return SD_.d < 12 ? SD_.vx * SD_.nx + SD_.vy * SD_.ny : 0; };
+    let bump = 0;
+    // fists: a punch on its way out strikes; one that has landed sits in its dent; the others rest on the bag
     for (const arm of ['lead', 'rear']) {
-      const h = ARMS[arm][1];
-      const strike = !!cur && cur.arm === arm && !cur.landed && !cur.hold && phase === 'up' && (cur.phase === 'extend' || cur.phase === 'impact');
-      // a landed power punch still driving through pushes with the weight behind it
-      const through = !strike && !!cur && cur.arm === arm && cur.landed && cur.phase !== 'retract';
-      const c = hit(h, F_HIT_R, strike ? cur.mass : through ? cur.mass : 2, strike ? 'fist' : 'body');
+      const h = ARMS[arm][1], mine = !!cur && cur.arm === arm;
+      const strike = mine && !cur.landed && !cur.hold && phase === 'up' && (cur.phase === 'extend' || cur.phase === 'impact');
+      const sitting = mine && !strike && !!cur.hold && cur.phase !== 'retract';
+      const tw = toward(px[h], py[h]);
+      if (!strike && cur && cur.phase !== 'retract' && !sitting) {
+        // the guard glove while the other hand throws: kept out of the leather, no shove (the body
+        // driving the punch would otherwise push the bag with it)
+        if (bagG && SD_.d < F_HIT_R) { pushOut(h, { nx: SD_.nx, ny: SD_.ny, depth: F_HIT_R - SD_.d, vx: SD_.vx, vy: SD_.vy }, 0, 150); bump = Math.max(bump, tw); }
+        continue;
+      }
+      let m = sitting ? 0.5 : 1;
+      if (strike) {
+        // the fist's own speed into the leather (SD_ from toward(): the normal at the glove)
+        const vf = bagG ? -((px[h] - ox[h]) / dt * SD_.nx + (py[h] - oy[h]) / dt * SD_.ny) : cur.vRef;
+        // (the arena's force is the impulse over a contact time that shortens with speed: the 1.25 takes
+        // that out too, so the force the HUD shows follows the power, whatever the springs made of it)
+        m = cur.mass * clamp(Math.pow(cur.vRef / Math.max(vf, 60), 1.25), 0.5, 2);
+        // a bag already swinging hard away from him: the fist only catches up with it (never a runaway swing)
+        const s = aCall('state'), sw = s && Number.isFinite(s.swingDeg) ? s.swingDeg : 0;
+        if (tw < -5 && sw > SWING_CAP - 8) m *= clamp(1 - (sw - (SWING_CAP - 8)) / 12, 0.4, 1);
+      }
+      const c = hit(h, F_HIT_R, m, strike ? 'fist' : 'body');
       // (a fist that just hit can sit in its own dent: depth 0, but it still landed)
       if (!c || !Number.isFinite(c.nx) || !Number.isFinite(c.ny) || !(c.depth > 0 || (strike && c.hit))) continue;
-      if (!strike) { pushOut(h, c, 0, 150); lastGloveHit[arm] = c; continue; }
+      if (!strike) {
+        pushOut(h, c, 0, 150);
+        if (!mine) bump = Math.max(bump, tw);
+        continue;
+      }
       // the glove meets the leather: out of the bag, and the little bounce back the bag works out
       // (momentum kept), never more than a recoil
       const d = clamp(Number(c.depth) || 0, 0, 12);
@@ -1571,22 +1856,30 @@
       const vm = Math.hypot(vx, vy);
       if (vm > 260) { vx *= 260 / vm; vy *= 260 / vm; }
       ox[h] = px[h] - vx * dt; oy[h] = py[h] - vy * dt;
-      if (c.hit !== false) punchLands(c);
+      if (c.hit !== false) { punchLands(c); drivePush(c, -tw); }
       else { cur.hold = [px[h], py[h]]; fSnap = ARMS[arm].slice(); }   // too soft to count: smothered on the bag
     }
-    // body: he can't walk through it, and a bag swinging back into him (or into his raised gloves:
-    // 35 kg coming back even slowly) shoves him
-    let bump = 0;
-    for (const arm of ['lead', 'rear']) {
-      if (cur && cur.arm === arm) continue;
-      const c = lastGloveHit[arm];
-      if (c) bump = Math.max(bump, (Number(c.vx) || 0) * c.nx + (Number(c.vy) || 0) * c.ny);
-    }
-    for (const [i, r, m] of BODY_PTS) {
-      const c = hit(i, r, m, 'body');
+    // body and arms: he can't pass through it, and a bag swinging back into him (or into his guard: 35 kg
+    // coming back even slowly) shoves him. Arms only keep out of the leather (they're light, and the
+    // punching one's weight is already in the punch: counting it again would shove the bag on through).
+    const busy = cur && (cur.phase !== 'retract' || cur.u < 0.4) ? ARMS[cur.arm] : null;
+    for (const [a, b, t, r, m, mv] of BODY_PTS) {
+      const x = lerp(px[a], px[b], t), y = lerp(py[a], py[b], t);
+      if (m < 1) {
+        if (!bagG) continue;
+        bagSD(bagG, x, y, SD_);
+        if (SD_.d >= r) continue;
+        const sd = { nx: SD_.nx, ny: SD_.ny, depth: r - SD_.d, vx: SD_.vx, vy: SD_.vy };
+        for (const i of mv) pushOut(i, sd, 0, 160);
+        if (!(busy && mv.some(i => busy.includes(i)))) bump = Math.max(bump, SD_.vx * SD_.nx + SD_.vy * SD_.ny);
+        continue;
+      }
+      const vx = lerp(px[a] - ox[a], px[b] - ox[b], t) / dt, vy = lerp(py[a] - oy[a], py[b] - oy[b], t) / dt;
+      const tw = toward(x, y);
+      const c = call(x, y, vx, vy, r, m, 'body');
       if (!ok(c)) continue;
-      bump = Math.max(bump, (Number(c.vx) || 0) * c.nx + (Number(c.vy) || 0) * c.ny);
-      pushOut(i, c, 0, 160);
+      for (const i of mv) pushOut(i, c, 0, 160);
+      bump = Math.max(bump, tw);
     }
     if (bump > F_BUMP) staggered(bump);
   }
@@ -1926,7 +2219,7 @@
     // over his head. Linear momentum and the centre are untouched (no fling).
     if (limp && (contact[HEAD] || contact[NECK] || contact[HA] || contact[HB])) dampSpin(1 - Math.exp(-dt * 9));
     // the bag swings on (once per physics step), then fists and body meet it
-    if (fighting) { aCall('step', dt); fightContacts(dt); }
+    if (fighting) { aCall('step', dt); bagGeomStep(); fightContacts(dt); }
     if (phase !== 'up') {
       // never let a limp/rising body move faster than it was going when it fell
       const cap = (phase === 'fallen' ? fallSpeed * 1.15 : 90) * dt;
