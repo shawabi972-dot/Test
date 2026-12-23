@@ -1,4 +1,4 @@
-// Ragdoll walker v2 HUD: pure canvas drawing, called by game.js every frame (see CONTRACT.md).
+// Ragdoll walker HUD (v2 walk + v3 jump + v4 fight): pure canvas drawing, called by game.js every frame (see CONTRACT.md).
 // Hud.draw(ctx, w, h, input, state) draws in CSS pixels; ctx is already scaled for devicePixelRatio.
 // Never throws, never touches the DOM, tolerates missing / partial / garbage input and state.
 (function () {
@@ -69,8 +69,8 @@
   }
 
   // Near-opaque dark card so the ground ruler / hills don't show through.
-  function panel(ctx, x, y, w, h, r) {
-    ctx.fillStyle = 'rgba(20,27,35,0.9)';
+  function panel(ctx, x, y, w, h, r, alpha) {
+    ctx.fillStyle = `rgba(20,27,35,${alpha || 0.9})`;
     rr(ctx, x, y, w, h, r); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.lineWidth = 1;
     rr(ctx, x + 0.5, y + 0.5, w - 1, h - 1, r); ctx.stroke();
@@ -203,24 +203,30 @@
       if (rel > 0) sub += ' · leaning in';
       else if (rel < 0) sub += ' · leaning back';
     }
+    return drawTitleBlock(ctx, w, L, label, color, sub, 0.36);
+  }
+
+  // Big status word + sub-line on a subtle dark backing pill (readable over clouds, sun, gym walls).
+  // sub may be a string or a list of candidates, longest first (the first that fits is used).
+  function drawTitleBlock(ctx, w, L, label, color, sub, pillAlpha) {
     const big = clamp(w * 0.075, 24, 52);
     const small = clamp(big * 0.36, 12, 18);
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    // subtle dark backing pill so the white text reads over clouds and the sun
     ctx.font = `800 ${big}px ${FONT}`;
     const lw = ctx.measureText(label).width;
     ctx.font = `600 ${small}px ${FONT}`;
+    if (Array.isArray(sub)) sub = fit(ctx, sub, w - 2 * L.pad - 6);
     const sw = ctx.measureText(sub).width;
     const bx = L.pad - 8, by = L.pad - 6;
     const bw = Math.min(w - 2 * bx, Math.max(lw, sw + 1) + 18);
     const bh = big * 1.05 + small * 1.25 + 12;
-    ctx.fillStyle = 'rgba(16,30,44,0.36)';
+    ctx.fillStyle = `rgba(16,30,44,${pillAlpha})`;
     rr(ctx, bx, by, bw, bh, 12); ctx.fill();
     ctx.font = `800 ${big}px ${FONT}`;
     shadowText(ctx, label, L.pad, L.pad, color, 'rgba(10,30,50,0.35)');
     ctx.font = `600 ${small}px ${FONT}`;
     shadowText(ctx, sub, L.pad + 1, L.pad + big * 1.05, '#ffffff', 'rgba(5,15,25,0.7)');
-    return { x: bx, y: by, w: bw, h: bh };
+    return { x: bx, y: by, w: bw, h: bh, titleW: lw, big };
   }
 
   // "Backflip", "Double frontflip", "4× backflip"... (+ = back, - = front)
@@ -332,15 +338,25 @@
     ctx.globalAlpha = 1;
   }
 
-  // ---------- centre-of-mass pad + balance meter (bottom-left) ----------
-  function drawComPanel(ctx, w, h, d, L, t) {
+  // ---------- centre-of-mass / body pad + vertical meter (bottom-left) ----------
+  // cfg switches labels and data; walkPanelCfg() is the walk-mode panel (centre of mass + balance).
+  function walkPanelCfg(d) {
+    return {
+      label: 'Centre of mass', dir: d.dir, dirLabels: ['in', 'back'], arrow: d.dir, bottomLabel: 'crouch',
+      bx: d.bX, by: d.bY,
+      meter: { label: 'Balance', value: d.balance, color: balanceColor, warnAt: 0.85, best: NaN },
+    };
+  }
+
+  function drawComPanel(ctx, w, h, d, L, t, cfg) {
+    cfg = cfg || walkPanelCfg(d);
+    const M = cfg.meter;
     const { pad, ip, lf } = L;
     const S = L.padSize;
     ctx.font = `700 ${lf}px ${FONT}`;
-    const balLabel = 'Balance';
-    const colW = Math.max(L.barW, Math.ceil(ctx.measureText(balLabel).width));
-    // "Centre of mass" label: shrink a step if needed, then widen the gap so it never truncates
-    const comLabel = 'Centre of mass';
+    const colW = Math.max(L.barW, Math.ceil(ctx.measureText(M.label).width));
+    // pad label: shrink a step if needed, then widen the gap so it never truncates
+    const comLabel = cfg.label;
     let comFont = lf;
     ctx.font = `700 ${comFont}px ${FONT}`;
     if (ctx.measureText(comLabel).width > S + L.gap + 4) { comFont = Math.max(10, lf - 1); ctx.font = `700 ${comFont}px ${FONT}`; }
@@ -349,7 +365,7 @@
     const pw = ip + S + gap + colW + ip;
     const ph = ip + S + 5 + lf + ip;
     const px0 = pad, py0 = h - pad - ph;
-    panel(ctx, px0, py0, pw, ph, 10);
+    panel(ctx, px0, py0, pw, ph, 10, cfg.panelAlpha);
 
     // --- pad square ---
     const sx = px0 + ip, sy = py0 + ip;
@@ -361,20 +377,21 @@
 
     const fallen = d.phase !== 'up';
     const cf = 11;                           // corner-label font (readable minimum)
-    // travel-direction half: "lean in" side tinted
-    if (d.dir && !fallen) {
+    // the "lean in" half (travel direction in walk mode, toward the bag in fight mode) is tinted
+    if (cfg.dir && !fallen) {
+      const dir = cfg.dir;
       ctx.save();
       rr(ctx, sx, sy, S, S, 7); ctx.clip();
       ctx.fillStyle = 'rgba(255,90,31,0.18)';
-      if (d.dir > 0) ctx.fillRect(cx, sy, S / 2, S); else ctx.fillRect(sx, sy, S / 2, S);
+      if (dir > 0) ctx.fillRect(cx, sy, S / 2, S); else ctx.fillRect(sx, sy, S / 2, S);
       ctx.restore();
       if (S >= 80) {
         ctx.font = `700 ${cf}px ${FONT}`;
         ctx.textBaseline = 'top';
         ctx.fillStyle = 'rgba(255,255,255,0.7)';
-        const inX = d.dir > 0 ? sx + S - 4 : sx + 4, backX = d.dir > 0 ? sx + 4 : sx + S - 4;
-        ctx.textAlign = d.dir > 0 ? 'right' : 'left'; ctx.fillText('in', inX, sy + 3);
-        ctx.textAlign = d.dir > 0 ? 'left' : 'right'; ctx.fillText('back', backX, sy + 3);
+        const inX = dir > 0 ? sx + S - 4 : sx + 4, backX = dir > 0 ? sx + 4 : sx + S - 4;
+        ctx.textAlign = dir > 0 ? 'right' : 'left'; ctx.fillText(cfg.dirLabels[0], inX, sy + 3);
+        ctx.textAlign = dir > 0 ? 'left' : 'right'; ctx.fillText(cfg.dirLabels[1], backX, sy + 3);
       }
     }
     // crosshair + rings
@@ -391,33 +408,34 @@
     const hasStick = isFinite(d.comX) && isFinite(d.comY);
     const stX = hasStick ? cx + clamp(d.comX, -1, 1) * r : 0;
     const stY = hasStick ? cy - clamp(d.comY, -1, 1) * r : 0;
-    const hasBody = isFinite(d.bX) && isFinite(d.bY);
+    const hasBody = isFinite(cfg.bx) && isFinite(cfg.by);
     if (hasBody) {
-      if (!isFinite(bodyX) || !isFinite(bodyY)) { bodyX = d.bX; bodyY = d.bY; }
-      bodyX += (d.bX - bodyX) * 0.3; bodyY += (d.bY - bodyY) * 0.3;
+      if (!isFinite(bodyX) || !isFinite(bodyY)) { bodyX = cfg.bx; bodyY = cfg.by; }
+      bodyX += (cfg.bx - bodyX) * 0.3; bodyY += (cfg.by - bodyY) * 0.3;
     } else { bodyX = NaN; bodyY = NaN; }
     const bX = cx + clamp(bodyX, -1, 1) * r;
     const bY = cy - clamp(bodyY, -1, 1) * r;
 
-    // "crouch" axis label: bottom corner on the side away from both dots
+    // "crouch" / "duck" axis label: bottom corner on the side away from both dots
     if (S >= 96) {
       ctx.font = `700 ${cf}px ${FONT}`;
       ctx.textBaseline = 'bottom';
       ctx.fillStyle = 'rgba(255,255,255,0.6)';
       const lean = (hasStick ? d.comX : 0) + (hasBody ? bodyX : 0);
-      if (lean > 0.05) { ctx.textAlign = 'left'; ctx.fillText('crouch', sx + 4, sy + S - 3); }
-      else { ctx.textAlign = 'right'; ctx.fillText('crouch', sx + S - 4, sy + S - 3); }
+      if (lean > 0.05) { ctx.textAlign = 'left'; ctx.fillText(cfg.bottomLabel, sx + 4, sy + S - 3); }
+      else { ctx.textAlign = 'right'; ctx.fillText(cfg.bottomLabel, sx + S - 4, sy + S - 3); }
     }
 
-    // travel arrow (faint), through the centre
-    if (d.dir) {
-      const len = r * 0.8, x0 = cx - d.dir * len * 0.15, x1 = cx + d.dir * len;
+    // direction arrow (faint), through the centre: travel (walk) or toward the bag (fight)
+    if (cfg.arrow) {
+      const dir = cfg.arrow;
+      const len = r * 0.8, x0 = cx - dir * len * 0.15, x1 = cx + dir * len;
       const hw = Math.max(4, S * 0.06);
       ctx.strokeStyle = 'rgba(255,255,255,0.32)'; ctx.fillStyle = 'rgba(255,255,255,0.32)';
       ctx.lineWidth = Math.max(2, S * 0.025); ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(x0, cy); ctx.lineTo(x1 - d.dir * hw, cy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x0, cy); ctx.lineTo(x1 - dir * hw, cy); ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(x1, cy); ctx.lineTo(x1 - d.dir * hw * 1.6, cy - hw); ctx.lineTo(x1 - d.dir * hw * 1.6, cy + hw);
+      ctx.moveTo(x1, cy); ctx.lineTo(x1 - dir * hw * 1.6, cy - hw); ctx.lineTo(x1 - dir * hw * 1.6, cy + hw);
       ctx.closePath(); ctx.fill();
     }
 
@@ -428,7 +446,7 @@
       ctx.beginPath(); ctx.moveTo(stX, stY); ctx.lineTo(bX, bY); ctx.stroke();
       ctx.setLineDash([]);
     }
-    // body COM: filled accent dot
+    // body: filled accent dot
     if (hasBody) {
       ctx.fillStyle = fallen ? 'rgba(255,255,255,0.45)' : ACCENT;
       ctx.beginPath(); ctx.arc(bX, bY, dotR, 0, TAU); ctx.fill();
@@ -446,37 +464,44 @@
     ctx.font = `700 ${comFont}px ${FONT}`;
     ctx.fillText(comLabel, Math.max(cx, sx + comW / 2), sy + S + 5);
 
-    // --- balance meter (vertical) ---
+    // --- vertical meter: Balance (walk) / Power (fight) ---
     const colX = sx + S + gap;
     const bx = colX + (colW - L.barW) / 2;
     const pctH = lf + 4;
     const by = sy + pctH, bh = S - pctH;
-    const hasBal = isFinite(d.balance);
-    const bal = hasBal ? clamp(d.balance, 0, 1) : 0;
+    const hasVal = isFinite(M.value);
+    const val = hasVal ? clamp(M.value, 0, 1) : 0;
+    const warn = hasVal && isFinite(M.warnAt) && val > M.warnAt;
     ctx.fillStyle = 'rgba(255,255,255,0.15)';
     rr(ctx, bx, by, L.barW, bh, L.barW / 2); ctx.fill();
-    if (hasBal) {
-      const col = balanceColor(bal);
+    if (hasVal) {
       let alpha = 1;
-      if (bal > 0.85 && !reduceMotion) alpha = 0.65 + 0.35 * (0.5 + 0.5 * Math.sin(t / 90));
-      const fh = Math.max(L.barW, bh * bal);
+      if (warn && !reduceMotion) alpha = 0.65 + 0.35 * (0.5 + 0.5 * Math.sin(t / 90));
+      const fh = Math.max(L.barW, bh * val);
       ctx.save();
       rr(ctx, bx, by, L.barW, bh, L.barW / 2); ctx.clip();
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = rgb(col);
+      ctx.fillStyle = rgb(M.color(val));
       ctx.fillRect(bx, by + bh - fh, L.barW, fh);
       ctx.restore();
     }
-    // danger tick at 85 %
-    ctx.fillStyle = 'rgba(255,255,255,0.7)';
-    ctx.fillRect(bx - 3, by + bh * 0.15, L.barW + 6, 1.5);
+    // danger tick (balance 85 %)
+    if (isFinite(M.warnAt)) {
+      ctx.fillStyle = 'rgba(255,255,255,0.7)';
+      ctx.fillRect(bx - 3, by + bh * (1 - M.warnAt), L.barW + 6, 1.5);
+    }
+    // best-so-far tick (power)
+    if (isFinite(M.best) && M.best > 0) {
+      ctx.fillStyle = '#ffd84a';
+      ctx.fillRect(bx - 3, by + bh * (1 - clamp(M.best, 0, 1)) - 1, L.barW + 6, 2);
+    }
     // value above the bar
     ctx.font = `700 ${lf}px ${FONT}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    ctx.fillStyle = hasBal && bal > 0.85 ? rgb(mix(C_RED, C_WHITE, 0.35)) : 'rgba(255,255,255,0.92)';
-    ctx.fillText(hasBal ? `${Math.round(bal * 100)}%` : '–', colX + colW / 2, sy);
+    ctx.fillStyle = warn ? rgb(mix(C_RED, C_WHITE, 0.35)) : 'rgba(255,255,255,0.92)';
+    ctx.fillText(hasVal ? `${Math.round(val * 100)}%` : '–', colX + colW / 2, sy);
     ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    ctx.fillText(balLabel, colX + colW / 2, sy + S + 5);
+    ctx.fillText(M.label, colX + colW / 2, sy + S + 5);
 
     return { x: px0, y: py0, w: pw, h: ph };
   }
@@ -615,6 +640,424 @@
     }
   }
 
+  // ======================= v4: fight mode =======================
+  // Drawn instead of the walk HUD when state.mode === 'fight' and state.fight is an object.
+  const PUNCH_TYPES = ['straight', 'uppercut', 'haymaker'];
+  const TYPE_COL = { straight: '#7fd3ff', uppercut: '#ffd84a', haymaker: '#ff7a45' };
+  const okType = v => (PUNCH_TYPES.indexOf(v) >= 0 ? v : null);
+  const okArm = v => (v === 'lead' || v === 'rear' ? v : null);
+  function punchName(type, arm) {
+    if (type === 'straight') return arm === 'rear' ? 'Cross' : arm === 'lead' ? 'Jab' : 'Straight';
+    if (type === 'uppercut') return 'Uppercut';
+    if (type === 'haymaker') return 'Haymaker';
+    return 'Punch';
+  }
+  const gestureName = type => type[0].toUpperCase() + type.slice(1);   // Straight / Uppercut / Haymaker
+  // 3240 -> "3 240 N" (thin-space thousands)
+  const fmtN = n => String(Math.round(Math.abs(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '\u2009') + ' N';
+  const FORCE_MAX = 5000;              // N at the top of the force meter
+  // keep a stick point inside the round gate (visual only)
+  function inGate(x, y) { const l = Math.hypot(x, y); return l > 1 ? [x / l, y / l] : [x, y]; }
+
+  function readFight(input, state) {
+    const I = obj(input), S = obj(state);
+    if (S.mode !== 'fight' || !S.fight || typeof S.fight !== 'object') return null;
+    const f = S.fight, fi = obj(I.fight), aim = obj(fi.aim);
+    const P = obj(f.punch), LP = obj(f.lastPunch), HB = obj(f.hitBy), IP = obj(fi.punch);
+    const punch = f.punch && typeof f.punch === 'object' ? {
+      type: okType(P.type), arm: okArm(P.arm), phase: typeof P.phase === 'string' ? P.phase : null,
+      power: num(P.power, NaN),
+    } : null;
+    const lastPunch = f.lastPunch && typeof f.lastPunch === 'object' && okType(LP.type) ? {
+      type: LP.type, arm: okArm(LP.arm), power: num(LP.power, NaN), landed: LP.landed === true,
+      newtons: num(LP.newtons, NaN), t: num(LP.t, NaN),
+    } : null;
+    const hitBy = f.hitBy && typeof f.hitBy === 'object' ? { t: num(HB.t, NaN), speed: num(HB.speed, NaN) } : null;
+    const trail = [];
+    if (Array.isArray(fi.trail)) {
+      const src = fi.trail.length > 160 ? fi.trail.slice(-160) : fi.trail;
+      for (const pt of src) {
+        const q = obj(pt), x = num(q.x, NaN), y = num(q.y, NaN);
+        if (isFinite(x) && isFinite(y)) trail.push({ x: clamp(x, -1, 1), y: clamp(y, -1, 1), age: num(q.age, NaN) });
+      }
+    }
+    const ax = num(aim.x, NaN), ay = num(aim.y, NaN);
+    const gesture = okType(IP.type)
+      ? { key: ['i', IP.count, IP.type, IP.power, IP.ms].join('|'), type: IP.type } : null;
+    return {
+      face: num(S.face, 1) < 0 ? -1 : 1,
+      duck: num(f.duck, NaN), lean: num(f.lean, NaN),
+      punch, lastPunch, hitBy, trail, gesture,
+      thrown: num(f.thrown, NaN), landed: num(f.landed, NaN),
+      combo: Math.max(0, Math.floor(num(f.combo, 0))),
+      charge: clamp(num(fi.charge, num(f.charge, 0)), 0, 1),
+      aim: isFinite(ax) && isFinite(ay) ? { x: clamp(ax, -1, 1), y: clamp(ay, -1, 1) } : null,
+    };
+  }
+
+  // Event trackers. game.js may hand out fresh objects every frame, so events are detected by
+  // content keys, never by object identity. Keys survive mode switches (no false re-triggers).
+  const FT = {
+    cardKey: null, cardAt: -1, cardLanded: false,
+    bumpKey: null, bumpAt: -1,
+    comboVal: 0, comboAt: -1, comboChangedAt: -1,
+    ghostKey: null, ghostAt: -1, ghostType: null,
+    bestPower: 0, bestForce: 0,
+  };
+  function trackFight(F, t) {
+    const lp = F.lastPunch;
+    const key = lp ? [lp.type, lp.arm, lp.power, lp.t].join('|') : null;
+    if (key !== FT.cardKey) {
+      FT.cardKey = key; FT.cardAt = lp ? t : -1; FT.cardLanded = lp ? lp.landed : false;
+    } else if (lp && lp.landed && !FT.cardLanded) { FT.cardLanded = true; FT.cardAt = t; }
+    if (lp && isFinite(lp.power)) FT.bestPower = Math.max(FT.bestPower, clamp(lp.power, 0, 1));
+    if (lp && lp.landed && isFinite(lp.newtons)) FT.bestForce = Math.max(FT.bestForce, lp.newtons);
+    const hb = F.hitBy, bk = hb ? [hb.t, hb.speed].join('|') : null;
+    if (bk !== FT.bumpKey) { FT.bumpKey = bk; if (hb) FT.bumpAt = t; }
+    const c = F.combo;
+    if (c !== FT.comboVal) {
+      if (c > FT.comboVal && c >= 2) FT.comboAt = t;
+      FT.comboVal = c; FT.comboChangedAt = t;
+    }
+    const g = F.gesture || (lp ? { key: 'p|' + key, type: lp.type } : null);
+    if (g && g.key !== FT.ghostKey) { FT.ghostKey = g.key; FT.ghostAt = t; FT.ghostType = g.type; }
+  }
+
+  const TITLE_PUNCH_MS = 600, BUMP_MS = 900;
+  function titlePunch(F, t) {
+    const p = F.punch;
+    if (p && p.type && p.phase !== 'chamber') return p;
+    if (F.lastPunch && FT.cardAt >= 0 && t - FT.cardAt < TITLE_PUNCH_MS) return F.lastPunch;
+    return null;
+  }
+
+  function drawFightStatus(ctx, w, h, d, F, L, t) {
+    let label = 'Fight mode', color = '#ffffff', sub = null;
+    const tp = titlePunch(F, t);
+    if (d.phase === 'fallen') { label = 'Whoops!'; color = ACCENT; sub = ['knocked down — getting up…', 'getting up…']; }
+    else if (d.phase === 'rising') { label = 'Getting up'; color = ACCENT; sub = 'hang on…'; }
+    else if (FT.bumpAt >= 0 && t - FT.bumpAt >= 0 && t - FT.bumpAt < BUMP_MS) {
+      label = 'Bumped!'; color = '#ff6b6b';
+      const sp = F.hitBy && isFinite(F.hitBy.speed) ? Math.round(Math.abs(F.hitBy.speed)) : NaN;
+      sub = isFinite(sp) ? [`the bag swung into you · ${sp} px/s`, `bag hit you · ${sp} px/s`]
+        : ['the bag swung into you', 'bag hit you'];
+    } else if (tp) { label = punchName(tp.type, tp.arm); color = TYPE_COL[tp.type]; }
+    else if (isFinite(F.duck) && F.duck > 0.5) label = 'Ducking';
+    if (!sub) {
+      const th = isFinite(F.thrown) ? Math.max(0, Math.round(F.thrown)) : 0;
+      if (th > 0 && isFinite(F.landed)) {
+        const ld = clamp(Math.round(F.landed), 0, th), acc = Math.round((100 * ld) / th);
+        sub = [`${th} thrown · ${ld} landed · ${acc}% accuracy`, `${th} thrown · ${ld} landed · ${acc}%`,
+          `${th} thrown · ${ld} hit · ${acc}%`];
+      } else if (th > 0) sub = `${th} thrown`;
+      else sub = ['pull the right stick back, then throw', 'right stick: back, then throw'];
+    }
+    return drawTitleBlock(ctx, w, L, label, color, sub, 0.62);
+  }
+
+  // "Combo ×4" chip right after the title word; pops when it goes up, fades ~2 s after the last change.
+  const COMBO_HOLD = 2000, COMBO_FADE = 400;
+  function drawComboBadge(ctx, w, L, sb, t) {
+    const c = FT.comboVal;
+    if (c < 2 || FT.comboChangedAt < 0) return;
+    const since = t - FT.comboChangedAt;
+    if (since < 0 || since > COMBO_HOLD + (reduceMotion ? 0 : COMBO_FADE)) return;
+    const alpha = since > COMBO_HOLD ? 1 - (since - COMBO_HOLD) / COMBO_FADE : 1;
+    const fs = Math.round(clamp(sb.big * 0.5, 14, 26));
+    ctx.font = `800 ${fs}px ${FONT}`;
+    const x0 = L.pad + sb.titleW + 12;
+    let text = `Combo ×${c}`;
+    let tw = ctx.measureText(text).width;
+    if (x0 + tw + 20 > w - L.pad) { text = `×${c}`; tw = ctx.measureText(text).width; }
+    const bw = tw + 20, bh = fs + 12;
+    if (x0 + bw > w - L.pad) return;
+    const bx = x0, by = L.pad + sb.big * 0.55 - bh / 2;
+    let s = 1;
+    const k = (t - FT.comboAt) / 240;
+    if (!reduceMotion && FT.comboAt >= 0 && k >= 0 && k < 1) s = 1 + 0.4 * (1 - k) * (1 - k);
+    ctx.save();
+    ctx.globalAlpha = clamp(alpha, 0, 1);
+    ctx.translate(bx + bw / 2, by + bh / 2); ctx.scale(s, s); ctx.translate(-(bx + bw / 2), -(by + bh / 2));
+    ctx.fillStyle = ACCENT;
+    rr(ctx, bx, by, bw, bh, bh / 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.5;
+    rr(ctx, bx, by, bw, bh, bh / 2); ctx.stroke();
+    ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, bx + bw / 2, by + bh / 2 + 1);
+    ctx.restore();
+  }
+
+  // Punch card under the status block (like the landing card): name, power, landed + force / missed.
+  const CARD_MS = 1600, CARD_FADE = 450;
+  function drawPunchCard(ctx, w, L, F, y, t) {
+    const lp = F.lastPunch;
+    if (!lp || FT.cardAt < 0) return;
+    const age = t - FT.cardAt;
+    if (age < 0 || age > CARD_MS) return;
+    let alpha = 1;
+    if (age > CARD_MS - CARD_FADE && !reduceMotion) alpha = (CARD_MS - age) / CARD_FADE;
+    const big = clamp(w * 0.045, 18, 32), small = clamp(big * 0.5, 12, 16);
+    const name = punchName(lp.type, lp.arm), col = TYPE_COL[lp.type];
+    const bits = [];
+    if (lp.arm && lp.type !== 'straight') bits.push(lp.arm);
+    if (isFinite(lp.power)) bits.push(`${Math.round(clamp(lp.power, 0, 1) * 100)}% power`);
+    const extra = bits.join(' · ');
+    const resA = lp.landed ? 'landed' : 'missed';
+    const resB = lp.landed && isFinite(lp.newtons) && lp.newtons > 0 ? ` · ${fmtN(lp.newtons)}` : '';
+    const x = L.pad;
+    ctx.save();
+    ctx.globalAlpha = clamp(alpha, 0, 1);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    ctx.font = `800 ${big}px ${FONT}`;
+    const nw = ctx.measureText(name).width;
+    ctx.font = `700 ${small}px ${FONT}`;
+    const ew = extra ? ctx.measureText('  ' + extra).width : 0;
+    const rw = ctx.measureText(resA + resB).width;
+    const maxW = w - 2 * L.pad - 16;
+    const bw = Math.min(maxW + 16, Math.max(nw + ew, rw) + 18);
+    const bh = big * 1.1 + small * 1.3 + 10;
+    ctx.fillStyle = 'rgba(16,24,32,0.8)';
+    rr(ctx, x - 8, y, bw, bh, 12); ctx.fill();
+    ctx.fillStyle = col;
+    rr(ctx, x - 8, y + 8, 4, bh - 16, 2); ctx.fill();
+    ctx.font = `800 ${big}px ${FONT}`;
+    ctx.fillText(name, x + 2, y + 5);
+    if (extra) {
+      ctx.font = `700 ${small}px ${FONT}`;
+      ctx.fillStyle = '#ffffff';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillText('  ' + extra, x + 2 + nw, y + 5 + big * 0.86);
+      ctx.textBaseline = 'top';
+    }
+    ctx.font = `700 ${small}px ${FONT}`;
+    ctx.fillStyle = lp.landed ? '#5fe39a' : 'rgba(255,255,255,0.6)';
+    ctx.fillText(resA, x + 2, y + 5 + big * 1.1);
+    if (resB) {
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fillText(resB, x + 2 + ctx.measureText(resA).width, y + 5 + big * 1.1);
+    }
+    ctx.restore();
+  }
+
+  // Body pad config for fight mode: lean (+ toward the bag) and duck from state.fight, Power meter.
+  function fightPanelCfg(d, F) {
+    let bx = d.bX, by = d.bY;
+    if (isFinite(F.lean)) bx = clamp(F.lean, -1, 1) * F.face;
+    if (isFinite(F.duck)) by = F.duck > 0.02 ? -clamp(F.duck, 0, 1) : Math.max(0, isFinite(d.bY) ? d.bY : 0);
+    if (!isFinite(bx) && isFinite(by)) bx = 0;
+    if (!isFinite(by) && isFinite(bx)) by = 0;
+    const p = F.punch && F.punch.type && F.punch.phase !== 'chamber' && isFinite(F.punch.power) ? F.punch.power
+      : (F.lastPunch && isFinite(F.lastPunch.power) ? F.lastPunch.power : NaN);
+    return {
+      label: 'Body', dir: F.face, dirLabels: ['bag', 'away'], arrow: F.face, bottomLabel: 'duck',
+      bx, by, panelAlpha: 0.95,
+      meter: { label: 'Power', value: p, color: v => mix(C_WHITE, C_ACCENT, v), warnAt: NaN,
+        best: FT.bestPower > 0 ? FT.bestPower : NaN },
+    };
+  }
+
+  // Ghost of the last recognised gesture (straight = through the middle, uppercut = under, haymaker = over).
+  function drawGhost(ctx, type, X, Y, SP, a) {
+    const cY = type === 'uppercut' ? -1.3 : type === 'haymaker' ? 1.3 : 0;
+    const col = TYPE_COL[type];
+    const x0 = -0.78, x2 = 0.72;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.strokeStyle = col; ctx.fillStyle = col;
+    ctx.lineWidth = Math.max(2, SP * 0.022); ctx.lineCap = 'round';
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.moveTo(X(x0), Y(0)); ctx.quadraticCurveTo(X(0), Y(cY), X(x2), Y(0)); ctx.stroke();
+    ctx.setLineDash([]);
+    // arrow head along the end tangent
+    const ex = X(x2), ey = Y(0), tx = ex - X(0), ty = ey - Y(cY);
+    const tl = Math.hypot(tx, ty) || 1, ux = tx / tl, uy = ty / tl, px = -uy, py = ux;
+    const hs = Math.max(5, SP * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(ex + ux * hs * 0.6, ey + uy * hs * 0.6);
+    ctx.lineTo(ex - ux * hs * 0.6 + px * hs * 0.55, ey - uy * hs * 0.6 + py * hs * 0.55);
+    ctx.lineTo(ex - ux * hs * 0.6 - px * hs * 0.55, ey - uy * hs * 0.6 - py * hs * 0.55);
+    ctx.closePath(); ctx.fill();
+    // name chip on the path's apex (above the line for a straight)
+    const ly = type === 'uppercut' ? -0.62 : type === 'haymaker' ? 0.62 : 0.42;
+    const name = gestureName(type);
+    ctx.font = `800 11px ${FONT}`;
+    const chW = ctx.measureText(name).width + 10, chH = 16;
+    const lx = X(0), lyy = Y(ly);
+    ctx.globalAlpha = Math.min(1, a + 0.15);
+    ctx.fillStyle = 'rgba(16,22,30,0.88)';
+    rr(ctx, lx - chW / 2, lyy - chH / 2, chW, chH, 8); ctx.fill();
+    ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(name, lx, lyy + 0.5);
+    ctx.restore();
+  }
+
+  // Bottom-right in fight mode: round "Right stick" punch pad (+ force meter when there is room).
+  function drawPunchPad(ctx, w, h, F, L, leftEdge, t) {
+    const { pad, ip, lf } = L;
+    // Pad size: up to 150 px. It may rise a little above the floor line (36 % band) while the panel stays
+    // in the right part of the screen; if it would reach toward the middle (narrow screens) it keeps
+    // to the band below the floor line like the walk panels.
+    const fitSize = band => Math.floor(Math.max(64, Math.min(150, band - 2 * ip - lf - 5)));
+    let SP = fitSize(h * 0.36 - pad - 3);
+    const sf = 11;                                   // side-label font
+    ctx.font = `800 ${sf}px ${FONT}`;
+    let sideW = Math.ceil(Math.max(ctx.measureText('back').width, ctx.measureText('throw').width)) + 8;
+    ctx.font = `700 ${lf}px ${FONT}`;
+    const colW = Math.ceil(Math.max(L.barW, ctx.measureText('Force').width, ctx.measureText('9.9 kN').width));
+    let useForce = w >= 480;
+    const avail = w - pad - leftEdge - 10;
+    const width = () => ip + 2 * sideW + SP + (useForce ? L.gap + colW : 0) + ip;
+    if (width() > avail) useForce = false;
+    if (w - pad - width() < w * 0.6) SP = fitSize(h * (1 - GROUND_FRAC) - pad - 3);
+    if (width() > avail) SP = Math.floor(Math.max(56, avail - 2 * ip - 2 * sideW));
+    if (width() > avail) sideW = 0;
+    if (width() > avail) return;
+    const pw = width(), ph = ip + SP + 5 + lf + ip;
+    const px0 = w - pad - pw, py0 = h - pad - ph;
+    panel(ctx, px0, py0, pw, ph, 10, 0.95);
+
+    const sx = px0 + ip + sideW, sy = py0 + ip;
+    const cx = sx + SP / 2, cy = sy + SP / 2;
+    const R = SP / 2 - 7;                            // stick gate radius (room for the wind-up ring)
+    const f = F.face;
+    const X = xr => cx + xr * f * R;                 // facing-relative stick x -> screen
+    const Y = y => cy - y * R;                       // stick y (up +) -> screen
+
+    // gate with BACK / FORWARD zones (relative to facing)
+    ctx.save();
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.clip();
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillRect(cx - R, cy - R, 2 * R, 2 * R);
+    const z = (a, b) => [Math.min(X(a), X(b)), Math.abs(X(b) - X(a))];
+    const [bz, bzw] = z(-0.5, -1.05), [fz, fzw] = z(0.5, 1.05);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fillRect(bz, cy - R, bzw, 2 * R);
+    ctx.fillStyle = 'rgba(255,90,31,0.28)'; ctx.fillRect(fz, cy - R, fzw, 2 * R);
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - R, cy + 0.5); ctx.lineTo(cx + R, cy + 0.5);
+    ctx.moveTo(cx + 0.5, cy - R); ctx.lineTo(cx + 0.5, cy + R);
+    ctx.stroke();
+    if (SP >= 100) {                                 // uppercut / haymaker thresholds (y = -/+0.45)
+      ctx.strokeStyle = 'rgba(255,255,255,0.2)'; ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(X(-0.5), Y(0.45)); ctx.lineTo(X(0.5), Y(0.45));
+      ctx.moveTo(X(-0.5), Y(-0.45)); ctx.lineTo(X(0.5), Y(-0.45));
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
+
+    // ghost of the last recognised gesture: bright when new, settles to a faint reminder
+    if (FT.ghostType) {
+      const a = reduceMotion ? 0.7 : clamp(1 - (t - FT.ghostAt) / 2200, 0.35, 0.95);
+      drawGhost(ctx, FT.ghostType, X, Y, SP, a);
+    }
+
+    // live trail (last ~600 ms), fading with age
+    const tr = F.trail;
+    if (tr.length > 1) {
+      ctx.save();
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(2, SP * 0.026);
+      ctx.strokeStyle = '#ffffff';
+      const n = tr.length, hasAge = tr.every(q => isFinite(q.age));
+      for (let i = 1; i < n; i++) {
+        const a = hasAge ? clamp(1 - Math.max(tr[i - 1].age, tr[i].age) / 650, 0, 1) : i / (n - 1);
+        if (a <= 0.02) continue;
+        const [x0, y0] = inGate(tr[i - 1].x, tr[i - 1].y), [x1, y1] = inGate(tr[i].x, tr[i].y);
+        ctx.globalAlpha = a * 0.85;
+        ctx.beginPath(); ctx.moveTo(cx + x0 * R, cy - y0 * R); ctx.lineTo(cx + x1 * R, cy - y1 * R); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // wind-up ring: fills from 12 o'clock toward the BACK side as the stick is held back
+    const ch = F.charge;
+    if (ch > 0.01) {
+      const rr2 = R + 4;
+      ctx.save();
+      ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.beginPath(); ctx.arc(cx, cy, rr2, 0, TAU); ctx.stroke();
+      ctx.strokeStyle = rgb(mix(C_WHITE, C_ACCENT, clamp(ch / 0.8, 0, 1)));
+      if (ch >= 0.8) { ctx.shadowColor = 'rgba(255,90,31,0.9)'; ctx.shadowBlur = 8; }
+      const a0 = -Math.PI / 2, sweep = ch * TAU * 0.999;
+      ctx.beginPath(); ctx.arc(cx, cy, rr2, a0, a0 - f * sweep, f > 0); ctx.stroke();
+      ctx.restore();
+    }
+
+    // live aim dot (accent in the throw zone, ringed while chambered in the back zone)
+    if (F.aim) {
+      const [gx, gy] = inGate(F.aim.x, F.aim.y);
+      const xr = F.aim.x * f;
+      const ax = cx + gx * R, ay = cy - gy * R;
+      const dr = Math.max(4.5, SP * 0.06);
+      ctx.fillStyle = xr >= 0.5 ? ACCENT : '#ffffff';
+      ctx.beginPath(); ctx.arc(ax, ay, dr, 0, TAU); ctx.fill();
+      ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
+      if (xr <= -0.5) {
+        ctx.strokeStyle = ACCENT; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(ax, ay, dr + 3, 0, TAU); ctx.stroke();
+      }
+    }
+
+    // side labels: "back" beside the back zone, "throw" beside the forward zone
+    if (sideW > 0) {
+      ctx.font = `800 ${sf}px ${FONT}`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      const leftX = sx - sideW / 2, rightX = sx + SP + sideW / 2;
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.fillText('back', f > 0 ? leftX : rightX, cy);
+      ctx.fillStyle = '#ff9b73';
+      ctx.fillText('throw', f > 0 ? rightX : leftX, cy);
+    }
+
+    // caption: wind-up % while chambering, else the stick's name
+    ctx.font = `700 ${lf}px ${FONT}`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    if (ch > 0.05) { ctx.fillStyle = '#ff9b73'; ctx.fillText(`wind-up ${Math.round(ch * 100)}%`, cx, sy + SP + 5); }
+    else { ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillText('Right stick', cx, sy + SP + 5); }
+
+    // force meter (last landed punch, N) with a best-so-far tick
+    if (useForce) {
+      const colX = sx + SP + sideW + L.gap;
+      const bx = colX + (colW - L.barW) / 2, pctH = lf + 4, by = sy + pctH, bh = SP - pctH;
+      const lp = F.lastPunch;
+      const nN = lp && lp.landed && isFinite(lp.newtons) ? Math.max(0, lp.newtons) : NaN;
+      ctx.fillStyle = 'rgba(255,255,255,0.15)';
+      rr(ctx, bx, by, L.barW, bh, L.barW / 2); ctx.fill();
+      if (isFinite(nN) && nN > 0) {
+        const frac = clamp(nN / FORCE_MAX, 0, 1), fh = Math.max(L.barW, bh * frac);
+        ctx.save();
+        rr(ctx, bx, by, L.barW, bh, L.barW / 2); ctx.clip();
+        ctx.fillStyle = rgb(mix([255, 190, 160], C_ACCENT, frac));
+        ctx.fillRect(bx, by + bh - fh, L.barW, fh);
+        ctx.restore();
+      }
+      if (FT.bestForce > 0) {
+        ctx.fillStyle = '#ffd84a';
+        ctx.fillRect(bx - 3, by + bh * (1 - clamp(FT.bestForce / FORCE_MAX, 0, 1)) - 1, L.barW + 6, 2);
+      }
+      ctx.font = `700 ${lf}px ${FONT}`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      const txt = isFinite(nN) ? `${(nN / 1000).toFixed(1)} kN` : (lp && !lp.landed ? 'miss' : '–');
+      ctx.fillStyle = isFinite(nN) ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.55)';
+      ctx.fillText(txt, colX + colW / 2, sy);
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fillText('Force', colX + colW / 2, sy + SP + 5);
+    }
+  }
+
+  function drawFightHud(ctx, w, h, d, F, L, t) {
+    const sb = drawFightStatus(ctx, w, h, d, F, L, t);
+    if (w >= 200 && h >= 150) {
+      const p = drawComPanel(ctx, w, h, d, L, t, fightPanelCfg(d, F));
+      drawPunchPad(ctx, w, h, F, L, p.x + p.w, t);
+    }
+    drawComboBadge(ctx, w, L, sb, t);
+    drawPunchCard(ctx, w, L, F, sb.y + sb.h + 8, t);
+  }
+
   // ---------- layout ----------
   function layout(w, h) {
     const pad = w < 480 ? 10 : 18;
@@ -643,14 +1086,21 @@
       const d = readAll(input, state);
       const L = layout(w, h);
       const t = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
-      trackLanding(d, t);
-      const sb = drawStatus(ctx, w, h, d, L);
-      if (w >= 200 && h >= 150) {
-        const p = drawComPanel(ctx, w, h, d, L, t);
-        drawGauge(ctx, w, h, d, L, p.x + p.w);
-        drawJumpCharge(ctx, w, h, d, L, p, t);
+      const F = readFight(input, state);
+      if (F) {
+        // fight mode: no jump charge / landing card / speed gauge
+        trackFight(F, t);
+        drawFightHud(ctx, w, h, d, F, L, t);
+      } else {
+        trackLanding(d, t);
+        const sb = drawStatus(ctx, w, h, d, L);
+        if (w >= 200 && h >= 150) {
+          const p = drawComPanel(ctx, w, h, d, L, t);
+          drawGauge(ctx, w, h, d, L, p.x + p.w);
+          drawJumpCharge(ctx, w, h, d, L, p, t);
+        }
+        drawLandingCallout(ctx, w, h, L, sb, t);
       }
-      drawLandingCallout(ctx, w, h, L, sb, t);
     } catch (e) {
       // never break the game loop
     } finally {

@@ -1,16 +1,19 @@
-/* input.js — RadioMaster TX12 two-stick input for the ragdoll walker (contract v2).
- * Plain script, no libraries. Defines window.StickInput (see CONTRACT.md).
+/* input.js — RadioMaster TX12 stick input for the ragdoll walker (CONTRACT.md v2 walk + v3 jump + v4 fight).
+ * Plain script, no libraries. Defines window.StickInput.
  *
- * Three roles, each on a pickable axis:
- *   Move   (default axis 0, right stick X, self-centring)  -> move.x, continuous travel speed
+ * Four stick roles, each on a pickable axis:
+ *   Move   (default axis 0, right stick X, self-centring)  -> move.x (walk: travel speed; fight: punch back/forward)
+ *   Aim    (default axis 1, right stick Y, self-centring)  -> fight.aim.y (punch path: down = uppercut, up = haymaker)
  *   Lean   (default axis 3, left stick X,  self-centring)  -> com.x, centre of mass left/right
  *   Height (default axis 2, throttle,      no spring)      -> com.y, crouch (-1) .. normal (0) .. tall (+1)
+ * Fight mode: a switch the player picks in the calibration panel (an axis or a button), or the F key.
  */
 (function () {
   'use strict';
 
   var DEADZONE = 0.08;       // move deadzone (remapped so output is continuous)
   var COM_DEADZONE = 0.05;   // lean deadzone (remapped the same way)
+  var AIM_DEADZONE = 0.05;   // right stick in fight mode (fight.aim), remapped the same way
   var HEIGHT_SNAP = 0.03;    // |height| below this snaps to exactly 0
   var RUN_AT = 0.6;          // |move.x| at or above this => mode "run" (label only)
   var SMOOTH_MS = 40;        // light smoothing on the self-centring axes
@@ -18,17 +21,20 @@
   var OLD_KEY = 'ragdoll-stick-v1';
   var DETECT_MS = 2000;
   var PREFERRED = /radiomaster|tx12|opentx|edgetx|1209/i;
-  var ROLES = ['move', 'lean', 'height'];
-  var ROLE_NAME = { move: 'Move', lean: 'Lean', height: 'Height' };
-  var DEFAULTS = { move: 0, lean: 3, height: 2 };
+  var ROLES = ['move', 'aimY', 'lean', 'height'];
+  var ROLE_NAME = { move: 'Move', aimY: 'Punch aim', lean: 'Lean', height: 'Height' };
+  var DEFAULTS = { move: 0, aimY: 1, lean: 3, height: 2 };
 
   var settings = {
     padId: '',                  // '' = auto (the controller you last moved), else a gamepad id
     calibrated: false,          // true once the calibration panel has been completed
-    move: { axis: 0, invert: false, centre: 0, min: -1, max: 1 },
-    lean: { axis: 3, invert: false, centre: 0, min: -1, max: 1 },
-    height: { axis: 2, invert: false, min: -1, max: 1 }
+    move: { axis: DEFAULTS.move, invert: false, centre: 0, min: -1, max: 1 },
+    aimY: { axis: DEFAULTS.aimY, invert: false, centre: 0, min: -1, max: 1 },
+    lean: { axis: DEFAULTS.lean, invert: false, centre: 0, min: -1, max: 1 },
+    height: { axis: DEFAULTS.height, invert: false, min: -1, max: 1 },
+    fight: noFight()            // the fight-mode switch: { kind: 'axis'|'button'|null, index, onValue, offValue }
   };
+  function noFight() { return { kind: null, index: -1, onValue: 0, offValue: 0 }; }
   var calOpen = false;
   // Jump flick on the left stick's up/down: pull down (load), then snap up fast.
   var JUMP_LOAD_Y = -0.45;      // y at or below this "loads" a jump
@@ -39,7 +45,10 @@
   var JUMP_COOLDOWN_MS = 350;
   var JUMP_NEUTRAL_EPS = 0.15;  // after a jump the throttle reads as neutral until it moves this far
   var jg = { state: 'idle', minY: 0, lowT: 0, crossT: 0, peakY: 0, holdUntil: 0, count: 0, power: 0,
-             lastT: -1e9, kbQueued: 0, holdY: null };          // calibration panel is showing: the game gets neutral input
+             lastT: -1e9, kbQueued: 0, holdY: null };
+  var kbFight = false;          // fight mode wanted from the F key (used when no switch is set or no radio is seen)
+  var fightActive = false;      // fight.on from the last read()
+  var calFightOn = false;       // fight.on frozen while the calibration panel is open
   var blocked = false;          // navigator.getGamepads threw (sandboxed iframe etc.)
   var keys = { left: false, right: false, shift: false, up: false, down: false, leanL: false, leanR: false };
   var smoothers = { move: { value: 0, t: 0, key: '' }, lean: { value: 0, t: 0, key: '' } };
@@ -56,6 +65,7 @@
   function now() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
   function noNegZero(v) { return v === 0 ? 0 : v; }
   function validAxis(a) { return typeof a === 'number' && isFinite(a) && a >= 0 && a < 64; }
+  function isNum(v) { return typeof v === 'number' && isFinite(v); }
 
   // ---------- persistence ----------
   function applyRole(role, s) {
@@ -67,6 +77,19 @@
     if (typeof s.min === 'number' && typeof s.max === 'number' && isFinite(s.min) && isFinite(s.max) &&
         s.min >= -1.5 && s.max <= 1.5 && s.max - s.min >= 0.3) { r.min = s.min; r.max = s.max; }
   }
+  // Fight switch from storage: an axis with two clearly different positions, or a button and the state that means FIGHT.
+  function parseFight(f) {
+    if (!f || typeof f !== 'object') return noFight();
+    if (f.kind === 'axis' && validAxis(f.index) && isNum(f.onValue) && isNum(f.offValue) &&
+        Math.abs(f.onValue) <= 1.5 && Math.abs(f.offValue) <= 1.5 && Math.abs(f.onValue - f.offValue) >= 0.2) {
+      return { kind: 'axis', index: Math.floor(f.index), onValue: f.onValue, offValue: f.offValue };
+    }
+    if (f.kind === 'button' && isNum(f.index) && f.index >= 0 && f.index < 128) {
+      var on = typeof f.onValue === 'boolean' ? f.onValue : true;
+      return { kind: 'button', index: Math.floor(f.index), onValue: on, offValue: !on };
+    }
+    return noFight();
+  }
   function resetRange(role) { settings[role].min = -1; settings[role].max = 1; }
   function load() {
     var raw = null;
@@ -76,6 +99,7 @@
         var s = JSON.parse(raw);
         if (s && typeof s === 'object') {
           ROLES.forEach(function (r) { applyRole(r, s[r]); });
+          settings.fight = parseFight(s.fight);
           if (typeof s.padId === 'string') settings.padId = s.padId.slice(0, 200);
           if (s.calibrated === true) settings.calibrated = true;
         }
@@ -90,11 +114,13 @@
   }
   function save() {
     try {
+      var f = settings.fight;
       window.localStorage.setItem(STORE_KEY, JSON.stringify({
         v: 2,
         padId: settings.padId,
         calibrated: settings.calibrated,
-        move: roleOut('move'), lean: roleOut('lean'), height: roleOut('height')
+        move: roleOut('move'), aimY: roleOut('aimY'), lean: roleOut('lean'), height: roleOut('height'),
+        fight: { kind: f.kind, index: f.index, onValue: f.onValue, offValue: f.offValue }
       }));
     } catch (e) { /* ignore */ }
   }
@@ -161,6 +187,31 @@
     var v = Number(pad.axes[i]);
     return isFinite(v) ? v : 0;
   }
+  function buttonPressed(pad, i) {
+    var b = pad && pad.buttons && i >= 0 ? pad.buttons[i] : null;
+    if (b == null) return false;
+    if (typeof b === 'object') return !!b.pressed || (typeof b.value === 'number' && b.value > 0.5);
+    return Number(b) > 0.5;
+  }
+
+  // Is the fight switch in its FIGHT position? (CONTRACT v4: axis within min(0.35, half the gap) of onValue;
+  // button: pressed === onValue.) A switch this controller doesn't have reads as WALK.
+  function switchOn(pad, f) {
+    if (!pad || !f) return false;
+    if (f.kind === 'axis') {
+      if (!pad.axes || f.index >= pad.axes.length) return false;
+      var thr = Math.min(0.35, Math.abs(f.onValue - f.offValue) / 2);
+      return Math.abs(axisValue(pad, f.index) - f.onValue) < thr;
+    }
+    if (f.kind === 'button') {
+      if (!pad.buttons || f.index >= pad.buttons.length) return false;
+      return buttonPressed(pad, f.index) === f.onValue;
+    }
+    return false;
+  }
+  function switchIsSet(f) { f = f || settings.fight; return f.kind === 'axis' || f.kind === 'button'; }
+  function switchName(f) { return (f.kind === 'axis' ? 'axis ' : 'button ') + f.index; }
+  function fightWanted() { return switchIsSet() && lastPad ? switchOn(lastPad, settings.fight) : kbFight; }
 
   // Axis actually read for a role (Move falls back to axis 0 like v1 if the saved axis is missing).
   function roleAxis(pad, role) {
@@ -234,6 +285,7 @@
     var tag = t.tagName.toUpperCase();
     return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON' || !!t.isContentEditable;
   }
+  function letter(c, k, L) { return c === 'Key' + L || (!c && (k === L || k === L.toLowerCase())); }
   function onKey(e, down) {
     // Presses from form controls are ignored; releases are always honoured so a key never sticks.
     if (down && isFormTarget(e.target)) return;
@@ -242,11 +294,15 @@
     var handled = true;
     if (c === 'ArrowLeft' || k === 'ArrowLeft') keys.left = down;
     else if (c === 'ArrowRight' || k === 'ArrowRight') keys.right = down;
-    else if (c === 'KeyW' || (!c && (k === 'w' || k === 'W'))) keys.up = down;
-    else if (c === 'KeyS' || (!c && (k === 's' || k === 'S'))) keys.down = down;
-    else if (c === 'KeyA' || (!c && (k === 'a' || k === 'A'))) keys.leanL = down;
-    else if (c === 'KeyD' || (!c && (k === 'd' || k === 'D'))) keys.leanR = down;
+    else if (letter(c, k, 'W')) keys.up = down;
+    else if (letter(c, k, 'S')) keys.down = down;
+    else if (letter(c, k, 'A')) keys.leanL = down;
+    else if (letter(c, k, 'D')) keys.leanR = down;
     else if (c === 'Space' || k === ' ') { if (down && !e.repeat) jg.kbQueued = e.shiftKey ? 1 : 0.75; }
+    else if (letter(c, k, 'F')) { if (down && !e.repeat) toggleFightKey(); }
+    else if (letter(c, k, 'J')) { if (down && !e.repeat) queuePunch('straight', !!e.shiftKey); }
+    else if (letter(c, k, 'K')) { if (down && !e.repeat) queuePunch('uppercut', !!e.shiftKey); }
+    else if (letter(c, k, 'L')) { if (down && !e.repeat) queuePunch('haymaker', !!e.shiftKey); }
     else if (k === 'Shift') { keys.shift = down; handled = false; }
     else handled = false;
     if (typeof e.shiftKey === 'boolean' && k !== 'Shift') keys.shift = e.shiftKey;
@@ -254,6 +310,21 @@
   }
   function clearKeys() {
     keys.left = keys.right = keys.shift = keys.up = keys.down = keys.leanL = keys.leanR = false;
+  }
+  // F: fight mode on/off, but only while the keyboard is in charge of it (no switch set, or no radio seen).
+  function toggleFightKey() {
+    if (calOpen) return;
+    if (switchIsSet() && lastPad) { flash('Use your fight switch (' + switchName(settings.fight) + ') to change mode.'); return; }
+    kbFight = !kbFight;
+    flash(kbFight ? 'Fight mode (F). J/K/L punch; F again to walk.' : 'Walk mode (F).');
+  }
+  function queuePunch(type, full) {
+    if (calOpen) return;
+    if (!fightWanted()) {
+      flash('Punches work in fight mode: ' + (switchIsSet() && lastPad ? 'flip your fight switch.' : 'press F first.'));
+      return;
+    }
+    pg.kbQueued = { type: type, power: full ? 1 : 0.7 };
   }
 
   // ---------- public read ----------
@@ -312,8 +383,35 @@
       out.com.y = kbHeight();
     }
 
-    if (calOpen) { out.move.x = 0; out.com.x = 0; out.com.y = 0; jg.loaded = false; jg.kbQueued = 0; }
-    out.jump = jumpStep(clamp(out.com.y, -1, 1));
+    if (calOpen) { out.move.x = 0; out.com.x = 0; out.com.y = 0; jg.kbQueued = 0; }
+
+    // ---- fight mode (v4): the switch (or F), the right stick as a punch pad ----
+    var tNow = now();
+    var swSet = switchIsSet();
+    var fightOn, fsrc;
+    if (swSet && pad) { fightOn = switchOn(pad, settings.fight); fsrc = 'switch'; }
+    else { fightOn = kbFight; fsrc = kbFight ? 'keyboard' : 'none'; }
+    if (calOpen) fightOn = calFightOn;          // no mode changes behind the calibration panel
+    fightActive = fightOn;
+    var aimX = 0, aimY = 0;
+    if (pad && !calOpen) {
+      // Unsmoothed on purpose: a punch flick lasts ~100 ms and every millisecond counts.
+      aimX = remap(calibrate(axisValue(pad, roleAxis(pad, 'move')), settings.move), AIM_DEADZONE);
+      aimY = remap(calibrate(axisValue(pad, roleAxis(pad, 'aimY')), settings.aimY), AIM_DEADZONE);
+    }
+    var punching = fightOn && !calOpen;
+    var xr = aimX * pg.facing;
+    punchStep(xr, aimY, tNow, punching);
+    out.fight = {
+      on: fightOn, source: fsrc, switchSet: swSet,
+      aim: { x: noNegZero(aimX), y: noNegZero(aimY) },
+      charge: punching ? chargeOf(xr, aimY) : 0,
+      punch: { count: pg.count, type: pg.type, power: pg.power, windup: pg.windup, ms: pg.ms,
+               ago: pg.count ? Math.round(tNow - pg.lastT) : -1, speed: pg.speed, ext: pg.ext },
+      trail: trailStep(tNow, punching, aimX, aimY)
+    };
+
+    out.jump = jumpStep(clamp(out.com.y, -1, 1), fightOn);
     // The throttle has no spring and stays up after a flick: read that as normal stance until it moves again.
     var tn = now();
     if (jg.holdUntil && tn < jg.holdUntil) { jg.holdY = out.com.y; out.com.y = 0; }   // flick still settling
@@ -336,30 +434,34 @@
   // ---------- jump gesture ----------
   // Time-based and idempotent, so it is safe however often read() is called.
   // idle -> loaded (stick at/below LOAD_Y) -> rising (crossed TOP_Y fast enough) -> fire at the top of the flick.
-  function jumpStep(y) {
+  // In fight mode the same flick is a duck/bob: nothing fires and the detector stays idle.
+  function jumpStep(y, suppress) {
     var t = now();
-    if (jg.kbQueued) { fireJump(t, jg.kbQueued); jg.kbQueued = 0; }
-    if (jg.state === 'rising') {
-      if (y > jg.peakY) jg.peakY = y;
-      // Fire once the stick stops climbing, or shortly after crossing, using the highest point reached.
-      // Time-based only: read() can run several times per frame, so "same value as last call" means nothing.
-      if (t - jg.crossT >= JUMP_SETTLE_MS || y < jg.peakY - 0.05) {
-        var depth = clamp((-jg.minY - 0.45) / 0.5, 0, 1);               // -0.95 or lower = full depth
-        var snap = clamp(1 - (jg.riseMs - 80) / 70, 0, 1);              // <= 80 ms = full snap, 150 ms = none
-        var top = clamp((jg.peakY - JUMP_TOP_Y) / (0.85 - JUMP_TOP_Y), 0, 1); // +0.85 or higher = full
-        fireJump(t, clamp(0.3 + 0.7 * (0.45 * depth + 0.35 * snap + 0.2 * top), 0.3, 1));
-        jg.holdUntil = t + 250;                                          // read as neutral until moved
-        jg.state = 'idle';
-      }
-    } else if (y <= JUMP_LOAD_Y) {
-      if (jg.state !== 'loaded' || y <= jg.minY) jg.minY = y;
-      jg.state = 'loaded';
-      if (y <= jg.minY + 0.05) jg.lowT = t;                              // last moment at the bottom
-    } else if (jg.state === 'loaded') {
-      var dt = t - jg.lowT;
-      if (dt > JUMP_WINDOW_MS) jg.state = 'idle';                        // stood up at a normal pace: no jump
-      else if (y >= JUMP_TOP_Y && y - jg.minY >= JUMP_RISE) {
-        jg.state = 'rising'; jg.crossT = t; jg.riseMs = dt; jg.peakY = y;
+    if (suppress) { jg.kbQueued = 0; jg.state = 'idle'; }
+    else {
+      if (jg.kbQueued) { fireJump(t, jg.kbQueued); jg.kbQueued = 0; }
+      if (jg.state === 'rising') {
+        if (y > jg.peakY) jg.peakY = y;
+        // Fire once the stick stops climbing, or shortly after crossing, using the highest point reached.
+        // Time-based only: read() can run several times per frame, so "same value as last call" means nothing.
+        if (t - jg.crossT >= JUMP_SETTLE_MS || y < jg.peakY - 0.05) {
+          var depth = clamp((-jg.minY - 0.45) / 0.5, 0, 1);               // -0.95 or lower = full depth
+          var snap = clamp(1 - (jg.riseMs - 80) / 70, 0, 1);              // <= 80 ms = full snap, 150 ms = none
+          var top = clamp((jg.peakY - JUMP_TOP_Y) / (0.85 - JUMP_TOP_Y), 0, 1); // +0.85 or higher = full
+          fireJump(t, clamp(0.3 + 0.7 * (0.45 * depth + 0.35 * snap + 0.2 * top), 0.3, 1));
+          jg.holdUntil = t + 250;                                          // read as neutral until moved
+          jg.state = 'idle';
+        }
+      } else if (y <= JUMP_LOAD_Y) {
+        if (jg.state !== 'loaded' || y <= jg.minY) jg.minY = y;
+        jg.state = 'loaded';
+        if (y <= jg.minY + 0.05) jg.lowT = t;                              // last moment at the bottom
+      } else if (jg.state === 'loaded') {
+        var dt = t - jg.lowT;
+        if (dt > JUMP_WINDOW_MS) jg.state = 'idle';                        // stood up at a normal pace: no jump
+        else if (y >= JUMP_TOP_Y && y - jg.minY >= JUMP_RISE) {
+          jg.state = 'rising'; jg.crossT = t; jg.riseMs = dt; jg.peakY = y;
+        }
       }
     }
     var load = y < -0.2 ? clamp((-y - 0.2) / 0.8, 0, 1) : 0;
@@ -368,6 +470,165 @@
   function fireJump(t, power) {
     if (t - jg.lastT < JUMP_COOLDOWN_MS) return;
     jg.count++; jg.power = power; jg.lastT = t;
+  }
+
+  // ---------- punch gesture (right stick, fight mode) ----------
+  // xr = aim.x * facing (forward +, back -), y = aim.y (up +). BACK zone xr <= -0.5, FORWARD zone xr >= 0.5.
+  //   chamber in BACK -> throw starts when it leaves BACK -> fires when it reaches FORWARD, if the middle
+  //   (BACK edge to FORWARD edge) took <= P_TRANSIT_MAX_MS; type from the path in between (dip = uppercut,
+  //   rise = haymaker, bigger one wins, else straight). Jab: centre -> FORWARD fast (no wind-up).
+  //   After any punch (or a drift into FORWARD) the stick must come back to xr < 0.3 to re-arm.
+  // Time-based and idempotent: every crossing time is interpolated between the previous observation and
+  // this one, so calling read() several times per frame changes nothing.
+  var P_BACK = -0.5, P_FWD = 0.5, P_REARM = 0.3, P_DIP = -0.45, P_RISE = 0.45;
+  var P_TRANSIT_MAX_MS = 200;   // BACK edge -> FORWARD edge slower than this = a drift, not a punch
+  var P_TRANSIT_FULL_MS = 90;   // ...this fast or faster = full speed
+  var P_JAB_FROM = 0.15;        // a jab starts when the stick leaves the centre (xr <= 0.15)...
+  var P_JAB_MS = 60;            // ...and must reach FORWARD within this long (a ~150-250 ms centre->full flick)
+  var P_SETTLE_MS = 45;         // after reaching FORWARD, wait at most this long for the full extension
+  var P_GAP_MS = 200;           // no reads for this long (tab hidden): forget the gesture
+  var P_TRAIL_MS = 600;
+  var pg = {
+    state: 'idle', facing: 1, prev: null,
+    restT: -1e9,                                        // armed: last moment at the centre
+    minX: 0, depth: 0,                                  // chambered in BACK
+    leaveT: 0, last: null, minY: 0, maxY: 0, jabT: -1e9, // throw in flight
+    kind: '', crossT: 0, sSpeed: 0, sWind: 0, sMs: 0, peakX: 0, peakR: 0, sMinY: 0, sMaxY: 0, // reached FORWARD
+    count: 0, type: null, power: 0, windup: 0, ms: 0, speed: 0, ext: 0, lastT: -1e9,       // last punch thrown
+    kbQueued: null, trail: [], justReached: false
+  };
+
+  function crossAt(a, c, X) {
+    if (!a) return c.t;
+    var dx = c.x - a.x;
+    if (Math.abs(dx) < 1e-9) return c.t;
+    return a.t + clamp((X - a.x) / dx, 0, 1) * (c.t - a.t);
+  }
+  // How far back the stick is pulled (0..1). Deep in the back half the radius counts, so a back-and-down
+  // (or back-and-up) corner of the gate is a full wind-up too.
+  function backDepth(x, y) {
+    if (x >= 0) return 0;
+    var r = Math.min(1, Math.sqrt(x * x + y * y));
+    return -x + (r + x) * clamp((-x - 0.2) / 0.3, 0, 1);
+  }
+  function chargeOf(xr, y) { return clamp((backDepth(xr, y) - 0.05) / 0.9, 0, 1); }
+  function speedFromMs(ms) { return clamp((P_TRANSIT_MAX_MS - ms) / (P_TRANSIT_MAX_MS - P_TRANSIT_FULL_MS), 0, 1); }
+
+  function chamber(c) { pg.state = 'back'; pg.minX = c.x; pg.depth = backDepth(c.x, c.y); }
+  function reachForward(kind, ct, speed, wind, ms, c) {
+    pg.state = 'settle'; pg.kind = kind; pg.justReached = true; pg.crossT = ct; pg.sSpeed = speed; pg.sWind = wind; pg.sMs = ms;
+    pg.peakX = c.x; pg.peakR = Math.min(1, Math.sqrt(c.x * c.x + c.y * c.y));
+    pg.sMinY = kind === 'jab' ? 0 : pg.minY; pg.sMaxY = kind === 'jab' ? 0 : pg.maxY;
+  }
+  // Reached FORWARD: wait for the peak (or at most P_SETTLE_MS), then throw it.
+  function punchSettle(c, force) {
+    if (!force) {
+      if (c.x > pg.peakX) pg.peakX = c.x;
+      var r = Math.min(1, Math.sqrt(c.x * c.x + c.y * c.y));
+      if (c.x >= P_FWD && r > pg.peakR) pg.peakR = r;
+    }
+    if (force || c.x >= 0.95 || c.x < pg.peakX - 0.03 || c.t - pg.crossT >= P_SETTLE_MS) {
+      var dip = pg.sMinY <= P_DIP ? -pg.sMinY : 0, rise = pg.sMaxY >= P_RISE ? pg.sMaxY : 0;
+      var type = !dip && !rise ? 'straight' : (dip >= rise ? 'uppercut' : 'haymaker');
+      var E = clamp((Math.max(pg.peakX, 0.95 * pg.peakR) - P_FWD) / 0.45, 0, 1);
+      var S = pg.sSpeed, W = pg.sWind;
+      // Speed matters most; wind-up and extension count more the faster the throw.
+      var power = 0.25 + 0.75 * (0.55 * S + (0.25 * W + 0.2 * E) * (0.4 + 0.6 * S));
+      firePunch(c.t, type, power, W, pg.sMs, S, E);
+      pg.state = 'idle';
+    }
+  }
+  function firePunch(t, type, power, windup, ms, speed, ext) {
+    pg.count++; pg.type = type; pg.power = Math.round(clamp(power, 0.25, 1) * 1000) / 1000;
+    pg.windup = Math.round(windup * 1000) / 1000; pg.ms = Math.round(ms); pg.lastT = t;
+    pg.speed = Math.round(speed * 1000) / 1000; pg.ext = Math.round(ext * 1000) / 1000;
+  }
+
+  function punchStep(xr, y, t, active) {
+    if (!active) { pg.state = 'idle'; pg.prev = null; pg.kbQueued = null; return; }
+    if (pg.kbQueued) {
+      var q = pg.kbQueued; pg.kbQueued = null;
+      firePunch(t, q.type, q.power, q.power >= 1 ? 1 : 0.6, 0, q.power >= 1 ? 1 : 0.5, 1);
+    }
+    var p = pg.prev;
+    var c = { t: t, x: xr, y: y };
+    pg.justReached = false;
+    if (p && t - p.t > P_GAP_MS) {            // no reads for a while (tab hidden): don't guess what happened
+      if (pg.state === 'settle') punchSettle(c, true);   // it had already reached FORWARD: throw it
+      if (pg.state !== 'armed') pg.state = 'idle';
+      p = null;
+    }
+    if (pg.state === 'settle') punchSettle(c);
+    if (pg.state === 'idle' && xr < P_REARM) { pg.state = 'armed'; pg.restT = -1e9; }
+    if (pg.state === 'armed') {
+      if (xr <= P_JAB_FROM) pg.restT = t;
+      else if (p && p.x <= P_JAB_FROM) pg.restT = crossAt(p, c, P_JAB_FROM);
+      if (xr <= P_BACK) chamber(c);
+      else if (xr >= P_FWD) {
+        var ct = crossAt(p && p.x < P_FWD ? p : null, c, P_FWD), jab = ct - pg.restT;
+        if (jab <= P_JAB_MS) reachForward('jab', ct, speedFromMs(jab / (P_FWD - P_JAB_FROM)), 0, jab, c);
+        else pg.state = 'idle';            // drifted forward: no punch; come back to the centre to re-arm
+      }
+    }
+    if (pg.state === 'back') {
+      if (xr <= P_BACK) {
+        var d = backDepth(xr, y);
+        if (d > pg.depth) pg.depth = d;
+        if (xr < pg.minX) pg.minX = xr;
+      } else {                              // left BACK: the throw starts at the (interpolated) edge
+        var a = p && p.x <= P_BACK ? p : null;
+        var f = a ? clamp((P_BACK - a.x) / ((xr - a.x) || 1e-9), 0, 1) : 1;
+        var ly = a ? a.y + f * (y - a.y) : y;
+        pg.state = 'throw'; pg.leaveT = a ? a.t + f * (t - a.t) : t;
+        pg.last = { t: pg.leaveT, x: P_BACK, y: ly }; pg.minY = ly; pg.maxY = ly; pg.jabT = -1e9;
+      }
+    }
+    if (pg.state === 'throw') {
+      var b = pg.last;
+      if (xr <= P_BACK) chamber(c);         // pulled back again: wind up afresh
+      else {
+        if (xr <= P_JAB_FROM) pg.jabT = t;
+        else if (b.x <= P_JAB_FROM) pg.jabT = crossAt(b, c, P_JAB_FROM);
+        if (xr >= P_FWD) {
+          var fr = b.x < P_FWD ? clamp((P_FWD - b.x) / ((xr - b.x) || 1e-9), 0, 1) : 0;
+          var cy = b.y + fr * (y - b.y), cT = b.t + fr * (t - b.t);
+          if (cy < pg.minY) pg.minY = cy;
+          if (cy > pg.maxY) pg.maxY = cy;
+          var transit = Math.max(1, cT - pg.leaveT), jabMs = cT - pg.jabT;
+          var W = clamp((pg.depth - 0.5) / 0.45, 0, 1);
+          if (transit <= P_TRANSIT_MAX_MS) reachForward('throw', cT, speedFromMs(transit), W, transit, c);
+          else if (jabMs <= P_JAB_MS) reachForward('jab', cT, speedFromMs(jabMs / (P_FWD - P_JAB_FROM)), 0, jabMs, c);
+          else pg.state = 'idle';          // too slow: a drift, no punch
+        } else {
+          if (y < pg.minY) pg.minY = y;
+          if (y > pg.maxY) pg.maxY = y;
+          pg.last = c;
+          if (t - pg.leaveT > P_TRANSIT_MAX_MS + P_JAB_MS) {   // lingered in the middle: drop the throw
+            if (xr < P_REARM) { pg.state = 'armed'; pg.restT = xr <= P_JAB_FROM ? t : pg.jabT; }
+            else pg.state = 'idle';
+          }
+        }
+      }
+    }
+    if (pg.state === 'settle' && pg.justReached) punchSettle(c);   // reached FORWARD on this very sample
+    pg.justReached = false;
+    pg.prev = c;
+  }
+
+  // Last ~600 ms of the right stick, for the HUD's gesture pad (x right +, y up +, age in ms).
+  function trailStep(t, active, x, y) {
+    var tr = pg.trail;
+    if (!active) { if (tr.length) tr.length = 0; return []; }
+    if (!tr.length || t - tr[tr.length - 1].t >= 12) tr.push({ t: t, x: x, y: y });
+    while (tr.length && t - tr[0].t > P_TRAIL_MS) tr.shift();
+    var outT = [];
+    for (var i = 0; i < tr.length; i++) outT.push({ x: tr[i].x, y: tr[i].y, age: Math.round(t - tr[i].t) });
+    return outT;
+  }
+
+  function setFacing(f) {
+    var nf = Number(f) < 0 ? -1 : 1;
+    if (nf !== pg.facing) { pg.facing = nf; pg.state = 'idle'; pg.prev = null; }
   }
 
   // ---------- calibration / detection ----------
@@ -403,6 +664,7 @@
 
   function detectPrompt(role) {
     if (role === 'move') return 'wiggle the RIGHT stick all the way left and right';
+    if (role === 'aimY') return 'wiggle the RIGHT stick all the way up and down';
     if (role === 'lean') return 'wiggle the LEFT stick all the way left and right';
     return 'push the LEFT stick (throttle) all the way up and down';
   }
@@ -519,6 +781,7 @@
     '.si-btn{cursor:pointer;flex:0 0 auto}',
     '.si-btn:hover{background:rgba(128,128,128,.18)}',
     '.si-btn[aria-pressed="true"]{background:rgba(128,128,128,.3)}',
+    '.si-panel [hidden],.si-cal [hidden]{display:none !important}',
     '.si-check{width:24px;height:24px;margin:0;accent-color:currentColor}',
     '.si-select:focus-visible,.si-btn:focus-visible,.si-check:focus-visible{outline:3px solid currentColor;outline-offset:2px}',
     '.si-barwrap{display:flex;align-items:center;gap:10px;margin:0 0 6px}',
@@ -537,6 +800,12 @@
     'background:currentColor;box-shadow:0 0 0 2px rgba(128,128,128,.6)}',
     '.si-read{font-size:14px;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}',
     '.si-read b{font-weight:700}',
+    '.si-modeline{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0 0 6px;min-width:0}',
+    '.si-modeline b{font-weight:700}',
+    '.si-pill{display:inline-block;min-width:4.6em;text-align:center;padding:2px 10px;border-radius:999px;',
+    'border:2px solid currentColor;font-weight:800;letter-spacing:.05em;font-variant-numeric:tabular-nums}',
+    '.si-pill.on{background:#c2410c;border-color:#c2410c;color:#fff}',
+    '.si-swinfo{font-size:14px;opacity:.85;min-width:0;overflow-wrap:anywhere}',
     '.si-cal-open{background:#ff5a1f;color:#fff;border-color:#ff5a1f;font-weight:700}',
     '.si-cal-back{position:fixed;inset:0;z-index:1000;background:rgba(10,14,18,.72);display:flex;align-items:center;justify-content:center;padding:12px;overflow:auto}',
     '.si-cal{background:#1b1f24;color:#fff;border-radius:16px;width:min(560px,100%);max-height:calc(100vh - 24px);overflow:auto;padding:18px 18px 14px;box-shadow:0 20px 60px rgba(0,0,0,.5);font:16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;box-sizing:border-box}',
@@ -556,6 +825,7 @@
     '.si-cal-row.on .si-cal-mk{background:#ff5a1f}',
     '.si-cal-val{text-align:end;font-variant-numeric:tabular-nums}',
     '.si-cal-lab{margin:0 0 4px;font-size:13px;font-weight:700;color:#fff}',
+    '.si-cal-h{margin:10px 0 4px;font-size:13px;font-weight:700;color:#b9c2cc}',
     '.si-cal-test{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}',
     '.si-cal-speed{position:relative;height:18px;border-radius:9px;background:#2a3038;overflow:hidden;margin:0 0 4px}',
     '.si-cal-speed i{position:absolute;top:0;bottom:0;background:#ff5a1f}',
@@ -569,6 +839,17 @@
     '.si-cal .si-cal-go{background:#ff5a1f;border-color:#ff5a1f;font-weight:700;min-width:7em}',
     '.si-cal .si-btn:disabled{opacity:.45;cursor:default}',
     '.si-cal .si-btn:focus-visible{outline:3px solid #fff;outline-offset:2px}',
+    '.si-cal-pillwrap{margin:0 0 10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}',
+    '.si-cal-pill{display:inline-block;min-width:5em;text-align:center;font-size:26px;font-weight:800;letter-spacing:.06em;',
+    'padding:4px 16px;border-radius:999px;border:2px solid #59626d;color:#d5dbe1;background:#2a3038}',
+    '.si-cal-pill.on{background:#c2410c;border-color:#ff5a1f;color:#fff}',
+    '.si-cal-pill.sm{font-size:15px;min-width:4.4em;padding:2px 10px}',
+    '.si-cal-fl{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:12px 0 0}',
+    '.si-cal-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px}',
+    '.si-cal-bt{height:22px;border-radius:4px;background:#2a3038;color:#8a939d;font-size:10px;line-height:22px;text-align:center;font-variant-numeric:tabular-nums}',
+    '.si-cal-bt.on{background:#ff5a1f;color:#1b1f24;font-weight:800}',
+    '.si-cal-bt.hit{box-shadow:inset 0 0 0 2px #fff;color:#fff}',
+    '.si-cal-bt.on.hit{color:#1b1f24}',
     '@media (prefers-reduced-motion: no-preference){.si-cal-mk,.si-cal-box b{transition:left .05s linear,top .05s linear}}'
   ].join('');
 
@@ -615,7 +896,7 @@
     inv.id = 'si-' + role + '-invert';
     inv.setAttribute('aria-label', 'Invert ' + label);
     invLabel.appendChild(inv);
-    invLabel.appendChild(document.createTextNode(role === 'height' ? 'Flip up/down' : role === 'lean' ? 'Flip left/right' : 'Flip direction'));
+    invLabel.appendChild(document.createTextNode(role === 'height' || role === 'aimY' ? 'Flip up/down' : role === 'lean' ? 'Flip left/right' : 'Flip direction'));
     row2.appendChild(invLabel);
 
     container.appendChild(row1); container.appendChild(row2);
@@ -672,7 +953,7 @@
     var calRow = el('div', 'si-row');
     var calBtn = el('button', 'si-btn si-cal-open', 'Calibrate controller');
     calBtn.type = 'button';
-    calBtn.addEventListener('click', openCalibration);
+    calBtn.addEventListener('click', function () { openCalibration(); });
     calRow.appendChild(calBtn);
     calRow.appendChild(el('span', 'si-gs', 'Step-by-step: tells the game which stick is which.'));
     panel.appendChild(calRow);
@@ -683,11 +964,38 @@
       flash(settings.padId ? 'Using the controller you picked.' : 'Auto: using whichever controller you move.');
     });
 
+    // Fight mode: live WALK/FIGHT line, set-up and clear buttons.
+    var gFight = el('div', 'si-group');
+    groupHeader(gFight, 'Fight mode', 'a switch on top of the radio flips walk / fight');
+    var modeLine = el('div', 'si-modeline');
+    modeLine.setAttribute('aria-live', 'polite');
+    var modeLab = el('b', null, 'Mode:');
+    var modePill = el('span', 'si-pill', 'WALK');
+    var swInfo = el('span', 'si-swinfo', '');
+    modeLine.appendChild(modeLab); modeLine.appendChild(modePill); modeLine.appendChild(swInfo);
+    gFight.appendChild(modeLine);
+    var fRow = el('div', 'si-row');
+    var fightBtn = el('button', 'si-btn si-cal-open', 'Set up fight mode');
+    fightBtn.type = 'button';
+    fightBtn.id = 'si-fight-setup';
+    fightBtn.addEventListener('click', function () { openCalibration({ steps: FIGHT_STEPS }); });
+    var clearBtn = el('button', 'si-btn', 'Clear fight switch');
+    clearBtn.type = 'button';
+    clearBtn.id = 'si-fight-clear';
+    clearBtn.addEventListener('click', function () {
+      settings.fight = noFight();
+      save();
+      flash('Fight switch cleared. Press F to switch between walk and fight.');
+    });
+    fRow.appendChild(fightBtn); fRow.appendChild(clearBtn);
+    gFight.appendChild(fRow);
+    panel.appendChild(gFight);
+
     var roles = {};
 
-    // Move
+    // Move (right stick left/right) + Punch aim (right stick up/down)
     var gMove = el('div', 'si-group');
-    groupHeader(gMove, 'Move', 'right stick left/right: speed');
+    groupHeader(gMove, 'Move', 'right stick left/right: speed (fight: punch back/forward)');
     var bw = el('div', 'si-barwrap');
     var bar = el('div', 'si-bar');
     bar.setAttribute('role', 'meter');
@@ -706,6 +1014,10 @@
     bw.appendChild(bar); bw.appendChild(modeEl);
     gMove.appendChild(bw);
     roles.move = buildRoleControls(gMove, 'move', 'Move');
+    var sAim = el('div', 'si-sub');
+    groupHeader(sAim, 'Punch aim', 'right stick up/down (fight: down = uppercut, up = haymaker)');
+    roles.aimY = buildRoleControls(sAim, 'aimY', 'Punch aim');
+    gMove.appendChild(sAim);
     panel.appendChild(gMove);
 
     // Centre of mass: Lean + Height share one 2D visual.
@@ -734,11 +1046,12 @@
     gCom.appendChild(sHeight);
     panel.appendChild(gCom);
 
-    panel.appendChild(el('p', 'si-keys', 'No radio: \u2190/\u2192 move (Shift = faster), W/S up/crouch, A/D lean (Shift = harder), Space jump (or S then W quickly)'));
+    panel.appendChild(el('p', 'si-keys', 'No radio: \u2190/\u2192 move (Shift = faster), W/S up/crouch, A/D lean (Shift = harder), Space jump (or S then W quickly). F fight mode; J/K/L = straight/uppercut/haymaker (Shift = full power).'));
     mount.appendChild(panel);
 
     return { panel: panel, status: status, hint: hint, note: noteEl, devSel: devSel, devSig: null, roles: roles, bar: bar, fill: fill,
-      mode: modeEl, padBox: pad, dot: dot, readout: readout, axisCount: -1, mapping: null, lastOpts: 0 };
+      mode: modeEl, padBox: pad, dot: dot, readout: readout, axisCount: -1, mapping: null, lastOpts: 0,
+      modePill: modePill, swInfo: swInfo, fightBtn: fightBtn, clearBtn: clearBtn };
   }
 
   function syncControls() {
@@ -861,6 +1174,7 @@
       status = 'Controller connected: ' + String(pad.id || 'Gamepad');   // textContent below: id is untrusted
       if (padList.length > 1) status += '  (' + padList.length + ' controllers seen — pick one below if this is the wrong one)';
       if (r.source === 'keyboard') hint = 'A key is held, so the keyboard is steering right now.';
+      else if (r.fight.on) hint = 'Fight mode: pull the right stick back, then swing it forward to punch (through the bottom = uppercut, over the top = haymaker). Left stick: lean, duck, stand tall.';
       else if (r.com.y <= -0.9) hint = 'Left stick (throttle) is all the way down = deep crouch. Push it to the middle to stand normally.';
       else hint = 'Right stick: push a little to shuffle, further to walk, all the way to sprint. Left stick: lean and crouch.';
     } else {
@@ -883,6 +1197,17 @@
       b.setAttribute('aria-pressed', active ? 'true' : 'false');
       setText(b, active ? 'Detecting…' : 'Detect');
     });
+
+    // Fight mode line
+    var fo = r.fight, sw = settings.fight;
+    setText(ui.modePill, fo.on ? 'FIGHT' : 'WALK');
+    ui.modePill.classList.toggle('on', !!fo.on);
+    var info;
+    if (fo.switchSet) info = 'Fight switch: ' + switchName(sw) + (pad ? ' — flip it to change mode' : ' (radio not seen: F toggles)');
+    else info = 'No fight switch set — press F to toggle, or set one up';
+    setText(ui.swInfo, info);
+    ui.fightBtn.classList.toggle('si-cal-open', !fo.switchSet);
+    ui.clearBtn.hidden = !fo.switchSet;
 
     var x = r.move.x;
     ui.fill.style.left = (x < 0 ? (1 + x) * 50 : 50) + '%';
@@ -909,27 +1234,51 @@
 
 
   // ---------- calibration panel (step-by-step) ----------
+  // Stick steps teach one role each (wiggle -> middle -> hold one way). The fight step learns a switch:
+  // WALK position (held still) -> FIGHT position -> the axis or button that changed.
   var CAL_STEPS = [
     { key: 'intro' },
-    { key: 'move', stick: 'right', axis: 'x', title: 'Right stick: speed',
-      wiggle: 'Move the RIGHT stick all the way LEFT and RIGHT a few times.', hold: 'Now hold the RIGHT stick all the way RIGHT.', exclude: [] },
+    { key: 'move', stick: 'right', axis: 'x', title: 'Right stick left/right: speed',
+      wiggle: 'Move the RIGHT stick all the way LEFT and RIGHT a few times.', hold: 'Now hold the RIGHT stick all the way RIGHT.' },
+    { key: 'aimY', stick: 'right', axis: 'y', title: 'Right stick up/down: punch aim',
+      wiggle: 'Move the RIGHT stick all the way UP and DOWN a few times.', hold: 'Now hold the RIGHT stick all the way UP.' },
     { key: 'height', stick: 'left', axis: 'y', title: 'Left stick up/down: crouch and stand tall',
-      wiggle: 'Move the LEFT stick all the way UP and DOWN a few times.', hold: 'Now hold the LEFT stick all the way UP.', exclude: ['move'] },
+      wiggle: 'Move the LEFT stick all the way UP and DOWN a few times.', hold: 'Now hold the LEFT stick all the way UP.' },
     { key: 'lean', stick: 'left', axis: 'x', title: 'Left stick left/right: lean',
-      wiggle: 'Move the LEFT stick all the way LEFT and RIGHT a few times.', hold: 'Now hold the LEFT stick all the way RIGHT.', exclude: ['move', 'height'] },
+      wiggle: 'Move the LEFT stick all the way LEFT and RIGHT a few times.', hold: 'Now hold the LEFT stick all the way RIGHT.' },
+    { key: 'fight', stick: 'switch', title: 'Fight switch' },
     { key: 'centre', title: 'Centre' },
     { key: 'test', title: 'Try it' }
   ];
+  var FIGHT_STEPS = ['aimY', 'fight', 'centre', 'test'];   // "Set up fight mode": just what fight mode needs
   var cal = null;
   var SVGNS = 'http://www.w3.org/2000/svg';
 
   function copyRoles(src) {
     var o = {};
     ROLES.forEach(function (r) { o[r] = JSON.parse(JSON.stringify(src[r])); });
+    o.fight = JSON.parse(JSON.stringify(src.fight));
     return o;
   }
+  function isStickStep(st) { return ROLES.indexOf(st.key) >= 0; }
+  function stepIndex(key) {
+    for (var i = 0; i < cal.steps.length; i++) if (cal.steps[i].key === key) return i;
+    return -1;
+  }
+  // A role is "known" once its step is behind us, or when this run doesn't teach it (kept from before).
+  function roleKnown(key) { var si = stepIndex(key); return si < 0 || si < cal.i; }
+  function takenAxes(role) {
+    var out = [];
+    ROLES.forEach(function (r) { if (r !== role && roleKnown(r)) out.push(cal.draft[r].axis); });
+    return out;
+  }
+  function firstRealStep() {
+    for (var i = 0; i < cal.steps.length; i++) if (cal.steps[i].key !== 'intro') return i;
+    return 0;
+  }
 
-  // Two gimbals; the one to use is highlighted with arrows in the direction to move.
+  // Two gimbals; the one to use is highlighted with arrows in the direction to move. The fight step
+  // highlights the switches along the top instead.
   function stickArt(step) {
     var svg = document.createElementNS(SVGNS, 'svg');
     svg.setAttribute('viewBox', '0 0 240 110');
@@ -937,6 +1286,14 @@
     svg.setAttribute('aria-hidden', 'true');
     function add(tag, at) { var e = document.createElementNS(SVGNS, tag); for (var k in at) e.setAttribute(k, at[k]); svg.appendChild(e); return e; }
     add('rect', { x: 4, y: 4, width: 232, height: 102, rx: 22, fill: '#2a3038', stroke: '#3c444e', 'stroke-width': 2 });
+    var sw = step.key === 'fight';
+    [24, 44, 196, 216].forEach(function (x) {
+      add('rect', { x: x - 3, y: 7, width: 6, height: 13, rx: 3, fill: sw ? '#ff5a1f' : '#59626d' });
+    });
+    if (sw) {
+      var st = add('text', { x: 120, y: 18, 'text-anchor': 'middle', fill: '#fff', 'font-size': 11, 'font-weight': 700 });
+      st.textContent = 'SWITCHES';
+    }
     var spots = { left: 66, right: 174 };
     ['left', 'right'].forEach(function (side) {
       var cx = spots[side], on = step.stick === side || step.key === 'centre' || step.key === 'test';
@@ -959,9 +1316,21 @@
     return svg;
   }
 
-  function openCalibration() {
+  // openCalibration()                 -> the full wizard
+  // openCalibration({ steps: [...] }) -> only those steps (keys from CAL_STEPS), e.g. the fight set-up
+  function openCalibration(opts) {
     if (!ui || cal) return;
+    var want = opts && Array.isArray(opts.steps) ? opts.steps : null;
+    var steps = [];
+    if (want) {
+      want.forEach(function (k) {
+        for (var i = 0; i < CAL_STEPS.length; i++) if (CAL_STEPS[i].key === k && steps.indexOf(CAL_STEPS[i]) < 0) steps.push(CAL_STEPS[i]);
+      });
+    }
+    if (!steps.length) { steps = CAL_STEPS.slice(); want = null; }
+    var keysIn = steps.map(function (s) { return s.key; });
     calOpen = true;
+    calFightOn = fightActive;
     detect = null; settle = null;
     var back = el('div', 'si-cal-back');
     var box = el('div', 'si-cal');
@@ -986,15 +1355,22 @@
     document.body.appendChild(back);
 
     cal = { back: back, box: box, count: count, title: title, artWrap: artWrap, say: say, sub: sub, live: live,
-            next: next, skip: skip, cancel: cancel, i: 0, draft: copyRoles(settings), bars: null, nbars: -1,
+            next: next, skip: skip, cancel: cancel, i: 0, draft: copyRoles(settings), bars: null, liveKind: null,
+            steps: steps, full: !want,
+            walkCal: keysIn.indexOf('move') >= 0 && keysIn.indexOf('height') >= 0 && keysIn.indexOf('lean') >= 0,
             prevFocus: document.activeElement };
     cancel.addEventListener('click', function () { closeCalibration(false); });
-    skip.addEventListener('click', function () { calGo(CAL_STEPS[cal.i].key === 'test' ? 1 : cal.i + 1); });
+    skip.addEventListener('click', function () {
+      var st = cal.steps[cal.i];
+      if (st.key === 'test') calGo(firstRealStep());
+      else if (st.key === 'fight' && cal.phase === 'done') { cal.draft.fight = JSON.parse(JSON.stringify(settings.fight)); calGo(cal.i); }
+      else calAdvance();
+    });
     next.addEventListener('click', function () { calNext(); });
     back.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') { e.preventDefault(); closeCalibration(false); }
-      if (e.key === 'Tab') {   // keep focus inside the panel
-        var f = [cancel, skip, next].filter(function (b) { return !b.hidden && !b.disabled; });
+      if (e.key === 'Tab') {   // keep focus inside the panel (all its visible, enabled buttons)
+        var f = Array.prototype.filter.call(box.querySelectorAll('button'), function (b) { return !b.hidden && !b.disabled; });
         if (!f.length) return;
         var first = f[0], last = f[f.length - 1];
         if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
@@ -1008,10 +1384,12 @@
     if (!cal) return;
     if (keep) {
       ROLES.forEach(function (r) { settings[r] = cal.draft[r]; });
-      settings.calibrated = true;
+      settings.fight = parseFight(cal.draft.fight);
+      if (cal.walkCal) settings.calibrated = true;
       save();
       syncControls();
-      flash('Calibration saved.');
+      if (cal.full) flash('Calibration saved.');
+      else flash(switchIsSet() ? 'Fight mode set up: flip your switch (' + switchName(settings.fight) + ') to fight.' : 'Saved. No fight switch: press F to switch between walk and fight.', 7000);
     }
     var pf = cal.prevFocus;
     cal.back.parentNode && cal.back.parentNode.removeChild(cal.back);
@@ -1023,51 +1401,68 @@
 
   function calGo(i) {
     if (!cal) return;
-    cal.i = clamp(i, 0, CAL_STEPS.length - 1);
-    var st = CAL_STEPS[cal.i];
-    cal.phase = 'wiggle';
+    cal.i = clamp(i, 0, cal.steps.length - 1);
+    var st = cal.steps[cal.i];
+    cal.phase = st.key === 'fight' ? 'walkpos' : 'wiggle';
     cal.rec = null; cal.found = -1; cal.holdSince = 0; cal.foundAt = 0;
     cal.stable = null;
-    cal.prev = null;
-    cal.count.textContent = st.key === 'intro' ? 'Controller calibration' : 'Step ' + cal.i + ' of ' + (CAL_STEPS.length - 1);
+    cal.sw = null; cal.swBase = null; cal.swWait = now();
+    cal.liveKind = null;
+    var real = cal.steps.filter(function (s) { return s.key !== 'intro'; }).length;
+    var idx = cal.i - firstRealStep() + 1;
+    cal.count.textContent = st.key === 'intro' ? 'Controller calibration' : (cal.full ? '' : 'Fight mode set-up \u00b7 ') + 'Step ' + idx + ' of ' + real;
     cal.title.textContent = st.key === 'intro' ? 'Teach the game your sticks' : st.title;
     while (cal.artWrap.firstChild) cal.artWrap.removeChild(cal.artWrap.firstChild);
     cal.artWrap.appendChild(stickArt(st));
-    cal.skip.hidden = !(st.key === 'move' || st.key === 'height' || st.key === 'lean' || st.key === 'test');
-    cal.skip.textContent = st.key === 'test' ? 'Start over' : 'Skip this stick';
+    cal.skip.hidden = !(isStickStep(st) || st.key === 'fight' || st.key === 'test');
+    cal.skip.textContent = st.key === 'test' ? 'Start over' : st.key === 'fight' ? 'Skip (use the F key)' : 'Skip this stick';
     cal.next.hidden = false; cal.next.disabled = false;
     if (st.key === 'intro') { cal.next.textContent = 'Start'; }
     else if (st.key === 'test') { cal.next.textContent = 'Save'; }
     else if (st.key === 'centre') { cal.next.textContent = 'Use these centres'; cal.next.disabled = true; }
     else { cal.next.textContent = 'Next'; cal.next.disabled = true; }
-    cal.nbars = -1;
     try { (cal.next.disabled ? cal.cancel : cal.next).focus(); } catch (e) { /* ignore */ }
+  }
+  function calAdvance() {
+    if (!cal) return;
+    if (cal.i >= cal.steps.length - 1) closeCalibration(true);
+    else calGo(cal.i + 1);
   }
 
   function calNext() {
     if (!cal) return;
-    var st = CAL_STEPS[cal.i];
+    var st = cal.steps[cal.i];
     if (st.key === 'test') { closeCalibration(true); return; }
-    if (st.key === 'test' || st.key === 'intro') { calGo(cal.i + 1); return; }
+    if (st.key === 'intro') { calAdvance(); return; }
     if (st.key === 'centre') { calCommitCentre(); return; }
-    if (cal.phase === 'done') calGo(cal.i + 1);
+    if (cal.phase === 'done') calAdvance();
   }
 
   function calCommitCentre() {
     var p = lastPad;
-    ['move', 'lean'].forEach(function (r) {
+    ['move', 'aimY', 'lean'].forEach(function (r) {
       var d = cal.draft[r];
       if (p) d.centre = clamp(axisValue(p, d.axis), -0.3, 0.3);
     });
-    calGo(cal.i + 1);
+    calAdvance();
+  }
+
+  function clearLive() { while (cal.live.firstChild) cal.live.removeChild(cal.live.firstChild); }
+
+  function axisTag(j) {
+    var tag = '';
+    ROLES.forEach(function (r) { if (cal.draft[r].axis === j && roleKnown(r)) tag = ROLE_NAME[r]; });
+    var f = cal.draft.fight;
+    if (!tag && f.kind === 'axis' && f.index === j && roleKnown('fight')) tag = 'Fight switch';
+    return tag;
   }
 
   // Live bars for every axis; the one being taught is highlighted with its recorded range.
   function calBars(pad, hi) {
     var n = pad && pad.axes ? pad.axes.length : 0;
-    if (n !== cal.nbars) {
-      cal.nbars = n;
-      while (cal.live.firstChild) cal.live.removeChild(cal.live.firstChild);
+    if (cal.liveKind !== 'bars' + n) {
+      cal.liveKind = 'bars' + n;
+      clearLive();
       cal.bars = [];
       if (!n) { cal.live.appendChild(el('p', 'si-cal-sub', 'No controller seen yet: press a button or move a stick on it.')); }
       for (var i = 0; i < n; i++) {
@@ -1086,8 +1481,7 @@
       var b = cal.bars[j], v = clamp(axisValue(pad, j), -1, 1);
       b.mk.style.left = ((v + 1) * 50) + '%';
       setText(b.val, (v >= 0 ? '+' : '\u2212') + Math.abs(v).toFixed(2));
-      var tag = '';
-      ROLES.forEach(function (r) { if (cal.draft[r].axis === j && cal.i > ROLES.indexOf(r) + 1 && CAL_STEPS[cal.i].key !== 'intro') tag = ROLE_NAME[r]; });
+      var tag = axisTag(j);
       setText(b.lab, 'Axis ' + j + (tag ? ' \u00b7 ' + tag : ''));
       var on = j === hi;
       b.row.classList.toggle('on', on);
@@ -1100,13 +1494,13 @@
 
   function calStep() {
     if (!cal) return;
-    var pad = lastPad, st = CAL_STEPS[cal.i], t = now();
+    var pad = lastPad, st = cal.steps[cal.i], t = now();
     var hi = -1;
     if (st.key === 'intro') {
       setText(cal.say, pad ? 'Found: ' + String(pad.id || 'controller') : 'Press a button or move a stick on your controller.');
-      setText(cal.sub, 'You will move each stick when asked. Takes about 30 seconds. The ragdoll stands still meanwhile.');
+      setText(cal.sub, 'You will move each stick and flip your fight switch when asked. Takes about a minute. The ragdoll stands still meanwhile.');
       cal.next.disabled = !pad;
-    } else if (st.key === 'move' || st.key === 'height' || st.key === 'lean') {
+    } else if (isStickStep(st)) {
       if (!pad) { setText(cal.say, 'Controller not seen: press a button on it.'); calBars(null, -1); return; }
       var n = pad.axes ? pad.axes.length : 0;
       if (!cal.rec || cal.rec.min.length !== n) {
@@ -1118,7 +1512,7 @@
         if (v < cal.rec.min[k]) cal.rec.min[k] = v;
         if (v > cal.rec.max[k]) cal.rec.max[k] = v;
       }
-      var taken = st.exclude.map(function (r) { return cal.draft[r].axis; });
+      var taken = takenAxes(st.key);
       var best = -1, bestR = 0;
       for (var a = 0; a < n; a++) {
         if (taken.indexOf(a) >= 0) continue;
@@ -1167,10 +1561,13 @@
         setText(cal.say, 'Got it: axis ' + hi + (cal.draft[st.key].invert ? ' (reversed)' : '') + '.');
         setText(cal.sub, 'Press Next.');
       }
+    } else if (st.key === 'fight') {
+      calSwitchStep(pad, t);
+      return;
     } else if (st.key === 'centre') {
       setText(cal.say, 'Let go of both sticks. Leave the left stick\'s up/down wherever it is.');
       if (pad) {
-        var ax = [cal.draft.move.axis, cal.draft.lean.axis];
+        var ax = [cal.draft.move.axis, cal.draft.aimY.axis, cal.draft.lean.axis];
         var vals = ax.map(function (q) { return axisValue(pad, q); });
         if (!cal.stable) cal.stable = { vals: vals, since: t };
         var moved = vals.some(function (q, ii) { return Math.abs(q - cal.stable.vals[ii]) > 0.01; });
@@ -1182,7 +1579,7 @@
         if (near && still > 900) { calCommitCentre(); return; }
       }
     } else if (st.key === 'test') {
-      setText(cal.say, 'Try it: the bar follows the right stick, the dot follows the left stick (up = up).');
+      setText(cal.say, 'Try it: the dots follow the sticks (up = up, right = right).');
       setText(cal.sub, 'Something going the wrong way? Press its Flip button below. Save keeps it; Cancel keeps your old settings.');
       calPreview(pad);
       return;
@@ -1190,47 +1587,205 @@
     calBars(pad, hi);
   }
 
+  // ---- fight switch step ----
+  function stickAxes() { return [cal.draft.move.axis, cal.draft.aimY.axis, cal.draft.lean.axis, cal.draft.height.axis]; }
+  function swSnapshot(pad) {
+    var n = pad && pad.axes ? pad.axes.length : 0, sticks = stickAxes(), axes = [], a = [], b = [];
+    for (var i = 0; i < n; i++) if (sticks.indexOf(i) < 0) { axes.push(i); a.push(axisValue(pad, i)); }
+    var nb = pad && pad.buttons ? pad.buttons.length : 0;
+    for (var j = 0; j < nb; j++) b.push(buttonPressed(pad, j));
+    return { axes: axes, a: a, b: b };
+  }
+  function swSame(s1, s2, tol) {
+    if (!s1 || !s2 || s1.a.length !== s2.a.length || s1.b.length !== s2.b.length) return false;
+    for (var i = 0; i < s1.a.length; i++) if (Math.abs(s1.a[i] - s2.a[i]) > tol) return false;
+    for (var j = 0; j < s1.b.length; j++) if (s1.b[j] !== s2.b[j]) return false;
+    return true;
+  }
+  // What changed since the WALK snapshot: the axis with the biggest jump (>= 0.5), and the buttons that flipped.
+  function swDiff(base, cur) {
+    var d = { axis: -1, delta: 0, buttons: [] };
+    if (!base || !cur || base.a.length !== cur.a.length) return d;
+    for (var i = 0; i < cur.a.length; i++) {
+      var dd = Math.abs(cur.a[i] - base.a[i]);
+      if (dd >= 0.5 && dd > d.delta) { d.delta = dd; d.axis = cur.axes[i]; }
+    }
+    for (var j = 0; j < Math.min(base.b.length, cur.b.length); j++) if (base.b[j] !== cur.b[j]) d.buttons.push(j);
+    return d;
+  }
+  function r3(v) { return Math.round(v * 1000) / 1000; }
+
+  function calSwitchStep(pad, t) {
+    if (!pad) {
+      setText(cal.say, 'Controller not seen: press a button on it.');
+      setText(cal.sub, '');
+      calSwitchLive(null, null, null);
+      return;
+    }
+    var snap = swSnapshot(pad), diff = null;
+    if (cal.phase === 'walkpos') {
+      setText(cal.say, 'Put the switch you want for fight mode in its WALK position.');
+      setText(cal.sub, 'Any switch on top of the radio. Leave it there for a moment\u2026');
+      if (!cal.sw || !swSame(cal.sw.snap, snap, 0.05)) cal.sw = { snap: snap, since: t };
+      else if (t - cal.sw.since >= 400) { cal.swBase = snap; cal.phase = 'fightpos'; cal.sw = null; cal.swWait = t; }
+    } else if (cal.phase === 'fightpos') {
+      setText(cal.say, 'Now flip it to the FIGHT position.');
+      diff = swDiff(cal.swBase, snap);
+      if (diff.axis >= 0 || diff.buttons.length) {
+        setText(cal.sub, 'Seen it\u2026 leave it there.');
+        if (!cal.sw || !swSame(cal.sw.snap, snap, 0.05)) cal.sw = { snap: snap, since: t };
+        else if (t - cal.sw.since >= 300) {
+          var f;
+          if (diff.axis >= 0) {
+            var k = cal.swBase.axes.indexOf(diff.axis);
+            f = { kind: 'axis', index: diff.axis, onValue: r3(snap.a[k]), offValue: r3(cal.swBase.a[k]) };
+          } else {
+            var pick = -1;
+            diff.buttons.forEach(function (j) { if (pick < 0 && snap.b[j]) pick = j; });   // prefer the one now pressed
+            if (pick < 0) pick = diff.buttons[0];
+            f = { kind: 'button', index: pick, onValue: snap.b[pick], offValue: !snap.b[pick] };
+          }
+          cal.draft.fight = f;
+          cal.phase = 'done';
+          cal.next.disabled = false;
+          try { cal.next.focus(); } catch (e) { /* ignore */ }
+        }
+      } else {
+        cal.sw = null;
+        setText(cal.sub, t - cal.swWait > 5000
+          ? 'Nothing has changed yet. Flip it all the way, or try another switch. If nothing below reacts, the radio isn\u2019t sending that switch over USB: press Skip and use the F key.'
+          : 'Waiting for a switch to change\u2026');
+      }
+    } else {
+      var fd = cal.draft.fight;
+      setText(cal.say, 'Got it: switch on ' + switchName(fd) + '.');
+      setText(cal.sub, 'Flip it back and forth to test, then press Next. Wrong switch? Press Redo.');
+    }
+    setText(cal.skip, cal.phase === 'done' ? 'Redo' : 'Skip (use the F key)');
+    calSwitchLive(pad, snap, diff);
+  }
+
+  // Live view for the switch step: the non-stick axes as bars, the buttons as a grid, and (once found)
+  // a big WALK / FIGHT indicator.
+  function calSwitchLive(pad, snap, diff) {
+    var nAx = snap ? snap.axes.length : 0, nb = snap ? snap.b.length : 0;
+    var kind = 'switch:' + (snap ? snap.axes.join(',') : 'none') + ':' + nb;
+    if (cal.liveKind !== kind) {
+      cal.liveKind = kind;
+      clearLive();
+      var pillWrap = el('div', 'si-cal-pillwrap');
+      var pill = el('span', 'si-cal-pill', 'WALK');
+      pillWrap.appendChild(pill);
+      var pillTxt = el('span', 'si-cal-sub', '');
+      pillTxt.style.margin = '0';
+      pillWrap.appendChild(pillTxt);
+      cal.live.appendChild(pillWrap);
+      var rows = [], cells = [];
+      if (!snap) cal.live.appendChild(el('p', 'si-cal-sub', 'No controller seen yet: press a button or move a stick on it.'));
+      if (nAx) {
+        cal.live.appendChild(el('p', 'si-cal-h', 'Switches and knobs that show up as axes'));
+        snap.axes.forEach(function (ai) {
+          var row = el('div', 'si-cal-row');
+          var lab = el('span', 'si-cal-lab', 'Axis ' + ai);
+          var tr = el('span', 'si-cal-track');
+          var mk = el('b', 'si-cal-mk');
+          tr.appendChild(mk);
+          var val = el('span', 'si-cal-val', '');
+          row.appendChild(lab); row.appendChild(tr); row.appendChild(val);
+          cal.live.appendChild(row);
+          rows.push({ ai: ai, row: row, lab: lab, mk: mk, val: val });
+        });
+      }
+      if (nb) {
+        cal.live.appendChild(el('p', 'si-cal-h', 'Buttons (lit = on)'));
+        var grid = el('div', 'si-cal-grid');
+        for (var j = 0; j < nb; j++) { var cell = el('span', 'si-cal-bt', String(j)); grid.appendChild(cell); cells.push(cell); }
+        cal.live.appendChild(grid);
+      }
+      if (snap && !nAx && !nb) cal.live.appendChild(el('p', 'si-cal-sub', 'This controller shows no axes or buttons apart from the sticks. Press Skip and use the F key.'));
+      cal.sl = { pillWrap: pillWrap, pill: pill, pillTxt: pillTxt, rows: rows, cells: cells };
+    }
+    var sl = cal.sl, f = cal.draft.fight, done = cal.phase === 'done';
+    sl.pillWrap.hidden = !done;
+    if (done && pad) {
+      var on = switchOn(pad, f);
+      setText(sl.pill, on ? 'FIGHT' : 'WALK');
+      sl.pill.classList.toggle('on', on);
+      setText(sl.pillTxt, 'Live: flip the switch and watch this change.');
+    }
+    if (!snap) return;
+    sl.rows.forEach(function (rw, k) {
+      var v = clamp(snap.a[k], -1, 1);
+      rw.mk.style.left = ((v + 1) * 50) + '%';
+      setText(rw.val, (v >= 0 ? '+' : '\u2212') + Math.abs(v).toFixed(2));
+      var chosen = done ? (f.kind === 'axis' && f.index === rw.ai) : !!(diff && diff.axis === rw.ai);
+      rw.row.classList.toggle('on', chosen);
+      setText(rw.lab, 'Axis ' + rw.ai + (done && chosen ? ' \u00b7 fight' : ''));
+    });
+    sl.cells.forEach(function (cell, j) {
+      cell.classList.toggle('on', !!snap.b[j]);
+      var hit = done ? (f.kind === 'button' && f.index === j) : !!(diff && diff.axis < 0 && diff.buttons.indexOf(j) >= 0);
+      cell.classList.toggle('hit', hit);
+    });
+  }
+
   function calPreview(pad) {
-    if (!cal.prev) {
-      while (cal.live.firstChild) cal.live.removeChild(cal.live.firstChild);
-      cal.nbars = -1;
+    if (cal.liveKind !== 'test') {
+      cal.liveKind = 'test';
+      clearLive();
       var wrap = el('div', 'si-cal-test');
       var sp = el('div', 'si-cal-speed'), spf = el('i'); sp.appendChild(spf);
       var spl = el('p', 'si-cal-sub', '');
+      var rbox = el('div', 'si-cal-box'), rdot = el('b');
+      rbox.appendChild(rdot);
       var box = el('div', 'si-cal-box'), dot = el('b');
       box.appendChild(dot);
-      var col = el('div'); col.appendChild(el('p', 'si-cal-lab', 'Right stick: speed')); col.appendChild(sp); col.appendChild(spl);
+      var col = el('div');
+      col.appendChild(el('p', 'si-cal-lab', 'Right stick: speed \u2194, punch aim \u2195'));
+      col.appendChild(sp); col.appendChild(spl); col.appendChild(rbox);
       var col2 = el('div'); col2.appendChild(el('p', 'si-cal-lab', 'Left stick: centre of mass')); col2.appendChild(box);
       wrap.appendChild(col); wrap.appendChild(col2);
       cal.live.appendChild(wrap);
+      var fl = el('p', 'si-cal-sub si-cal-fl');
+      var fpill = el('span', 'si-cal-pill sm', 'WALK');
+      var ftxt = el('span', null, '');
+      fl.appendChild(fpill); fl.appendChild(ftxt);
+      cal.live.appendChild(fl);
       var flips = el('div', 'si-cal-flips');
-      [['move', 'Flip speed direction'], ['height', 'Flip up/down'], ['lean', 'Flip left/right']].forEach(function (f) {
-        var fb = el('button', 'si-btn', f[1]);
+      [['move', 'Flip speed direction'], ['aimY', 'Flip punch up/down'], ['height', 'Flip crouch up/down'], ['lean', 'Flip lean left/right']].forEach(function (fp) {
+        var fb = el('button', 'si-btn', fp[1]);
         fb.type = 'button';
-        fb.setAttribute('aria-pressed', cal.draft[f[0]].invert ? 'true' : 'false');
         var paint = function () {
-          var on = !!cal.draft[f[0]].invert;
+          var on = !!cal.draft[fp[0]].invert;
           fb.setAttribute('aria-pressed', on ? 'true' : 'false');
-          fb.textContent = f[1] + (on ? ' \u2713' : '');
+          fb.textContent = fp[1] + (on ? ' \u2713' : '');
         };
         paint();
-        fb.addEventListener('click', function () { cal.draft[f[0]].invert = !cal.draft[f[0]].invert; paint(); });
+        fb.addEventListener('click', function () { cal.draft[fp[0]].invert = !cal.draft[fp[0]].invert; paint(); });
         flips.appendChild(fb);
       });
       cal.live.appendChild(flips);
-      cal.prev = { fill: spf, txt: spl, dot: dot };
+      cal.prev = { fill: spf, txt: spl, dot: dot, rdot: rdot, fpill: fpill, ftxt: ftxt };
     }
-    var d = cal.draft, mx = 0, lx = 0, hy = 0;
+    var d = cal.draft, mx = 0, ay = 0, lx = 0, hy = 0;
     if (pad) {
       mx = remap(calibrate(axisValue(pad, d.move.axis), d.move), DEADZONE);
+      ay = remap(calibrate(axisValue(pad, d.aimY.axis), d.aimY), AIM_DEADZONE);
       lx = remap(calibrate(axisValue(pad, d.lean.axis), d.lean), COM_DEADZONE);
       hy = heightValue(axisValue(pad, d.height.axis), d.height);
     }
     cal.prev.fill.style.left = (mx < 0 ? (1 + mx) * 50 : 50) + '%';
     cal.prev.fill.style.width = Math.abs(mx) * 50 + '%';
     setText(cal.prev.txt, (mx === 0 ? 'Standing' : (mx < 0 ? '\u2190 ' : '\u2192 ') + Math.round(Math.abs(mx) * 100) + '%'));
+    cal.prev.rdot.style.left = 'calc(9px + ' + ((mx + 1) / 2).toFixed(4) + ' * (100% - 18px))';
+    cal.prev.rdot.style.top = 'calc(9px + ' + ((1 - ay) / 2).toFixed(4) + ' * (100% - 18px))';
     cal.prev.dot.style.left = 'calc(9px + ' + ((lx + 1) / 2).toFixed(4) + ' * (100% - 18px))';
     cal.prev.dot.style.top = 'calc(9px + ' + ((1 - hy) / 2).toFixed(4) + ' * (100% - 18px))';
+    var fset = switchIsSet(d.fight), fon = fset && pad ? switchOn(pad, d.fight) : false;
+    cal.prev.fpill.hidden = !fset;
+    setText(cal.prev.fpill, fon ? 'FIGHT' : 'WALK');
+    cal.prev.fpill.classList.toggle('on', fon);
+    setText(cal.prev.ftxt, fset ? 'Fight switch (' + switchName(d.fight) + ')' : 'No fight switch: the F key switches walk / fight.');
   }
 
   function loop() {
@@ -1267,8 +1822,12 @@
     COM_DEADZONE: COM_DEADZONE,
     RUN_AT: RUN_AT,
     JUMP: { LOAD_Y: JUMP_LOAD_Y, RISE: JUMP_RISE, TOP_Y: JUMP_TOP_Y, WINDOW_MS: JUMP_WINDOW_MS },
+    PUNCH: { BACK: P_BACK, FWD: P_FWD, REARM: P_REARM, DIP: P_DIP, RISE: P_RISE, TRANSIT_MAX_MS: P_TRANSIT_MAX_MS,
+             TRANSIT_FULL_MS: P_TRANSIT_FULL_MS, JAB_FROM: P_JAB_FROM, JAB_MS: P_JAB_MS, SETTLE_MS: P_SETTLE_MS },
     init: init,
     read: read,
-    calibrate: function () { openCalibration(); }
+    setFacing: setFacing,
+    // calibrate() opens the full wizard; calibrate({ steps: ['aimY', 'fight', 'centre', 'test'] }) only those steps.
+    calibrate: function (opts) { openCalibration(opts && Array.isArray(opts.steps) ? opts : undefined); }
   };
 })();

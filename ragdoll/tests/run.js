@@ -1,14 +1,15 @@
-// End-to-end test for the ragdoll walker v2 (two-stick centre-of-mass control) with a faked RadioMaster TX12.
+// End-to-end test for the ragdoll walker (v2 two-stick control, v3 jumps, v4 fight mode) with a faked RadioMaster TX12.
 // Usage: node tests/run.js   (exits non-zero if any check fails)
-// Default stick roles (CONTRACT.md): axis0 = MOVE (right stick X), axis3 = LEAN (left stick X),
-// axis2 = HEIGHT (throttle, no spring). The fake leaves the throttle at 0 so he stands normally.
+// Default stick roles (CONTRACT.md): axis0 = MOVE / right stick X (fight: punch aim X), axis1 = right stick Y (fight: aim Y,
+// up +), axis3 = LEAN (left stick X), axis2 = HEIGHT (throttle, no spring). The fake leaves the throttle at 0 so he stands
+// normally. Fight pages add a 3-position switch on axis 5 (-1 = walk, +1 = fight).
 'use strict';
 const path = require('path');
 const fs = require('fs');
 const { chromium } = require('playwright');
 
 const URL = 'file://' + path.resolve(__dirname, '..', 'index.html');
-const SHOTS = process.env.SHOT_DIR || '/tmp/claude-0/s/750860698131/scratchpad/e2e3';
+const SHOTS = process.env.SHOT_DIR || '/tmp/claude-0/s/750860698131/scratchpad/e2e4';
 const AX = { move: 0, height: 2, lean: 3 };
 
 const results = [];
@@ -29,7 +30,8 @@ const median = (a) => {
 function fakeTx12(opts) {
   try { localStorage.clear(); } catch (e) {}
   // Act as a player who already calibrated with the default TX12 layout, so the calibration panel doesn't open.
-  try { localStorage.setItem('ragdoll-stick-v2', JSON.stringify({ v: 2, calibrated: true })); } catch (e) {}
+  // Fight pages pass opts.store with a fight switch configured as well.
+  try { localStorage.setItem('ragdoll-stick-v2', JSON.stringify(opts.store || { v: 2, calibrated: true })); } catch (e) {}
 
   // Per-frame sampler of __game.state() + StickInput.read(), flags any NaN/Infinity before cloning.
   window.__samples = [];
@@ -44,8 +46,10 @@ function fakeTx12(opts) {
       if (window.__game && typeof window.__game.state === 'function') {
         const s = window.__game.state();
         const i = window.StickInput && typeof window.StickInput.read === 'function' ? window.StickInput.read() : null;
-        const bad = badPath(s, 'state', 0) || badPath(i, 'read', 0);
-        window.__samples.push({ t: performance.now(), s: JSON.parse(JSON.stringify(s)), i: JSON.parse(JSON.stringify(i)), bad });
+        const ar = window.Arena && typeof window.Arena.state === 'function' ? window.Arena.state() : null;
+        const bad = badPath(s, 'state', 0) || badPath(i, 'read', 0) || badPath(ar, 'arena', 0);
+        window.__samples.push({ t: performance.now(), s: JSON.parse(JSON.stringify(s)), i: JSON.parse(JSON.stringify(i)),
+          a: ar ? JSON.parse(JSON.stringify(ar)) : null, bad });
         if (window.__samples.length > 5000) window.__samples.splice(0, 1000);
         // Jump screenshots: grab the canvas (world + HUD) on the exact frame of take-off / apex / rotation / landing.
         const c = window.__cap;
@@ -55,12 +59,26 @@ function fakeTx12(opts) {
             if (c.done[n] || !cv) return;
             c.done[n] = 1;
             try {
-              c.imgs.push({ name: c.prefix + n, url: cv.toDataURL('image/png'),
+              const F = s.fight;
+              c.imgs.push({ name: (c.names && c.names[n]) || (c.prefix + n), url: cv.toDataURL('image/png'),
                 info: { airborne: s.airborne, air: s.air ? { t: s.air.t, height: s.air.height, rot: s.air.rot, flips: s.air.flips } : null,
-                  hipY: s.hipY, fallen: s.fallen, phase: s.phase, lastJump: s.lastJump } });
+                  hipY: s.hipY, fallen: s.fallen, phase: s.phase, lastJump: s.lastJump, mode: s.mode,
+                  fight: F ? { punch: F.punch, lastPunch: F.lastPunch, duck: F.duck, bagDist: F.bagDist, charge: F.charge } : null,
+                  arena: ar ? { angle: ar.angle, angVel: ar.angVel, swingDeg: ar.swingDeg, hits: ar.hits } : null } });
             } catch (e) { c.err = String(e); }
           };
-          if (s.airborne) {
+          if (c.fight) {
+            // Fight screenshots: punch at its impact frame (or the frame the bag registers the hit), bag at its first turnaround.
+            const P = s.fight && s.fight.punch, now = performance.now(), hits = ar ? ar.hits : 0;
+            if (c.hits0 == null) c.hits0 = hits;
+            if (c.want.impact && ((P && P.phase === 'impact') || hits > c.hits0)) grab('impact');
+            if (hits > c.hits0 && !c.hitT) c.hitT = now;
+            if (c.want.swing && c.hitT && ar) {
+              if (c.lastAV != null && now - c.hitT > 80 && Math.sign(ar.angVel) !== Math.sign(c.lastAV) && Math.abs(ar.angle) > 0.005) grab('swing');
+              else if (now - c.hitT > 1200) grab('swing');
+              c.lastAV = ar.angVel;
+            }
+          } else if (s.airborne) {
             c.airF = (c.airF || 0) + 1; c.was = true;
             if (c.airF === 3) grab('takeoff');
             const h = s.air ? s.air.height : null;
@@ -95,7 +113,7 @@ function fakeTx12(opts) {
     window.__setAxis = function () {};
     return;
   }
-  const axes = [0, 0, 0, 0, 0, 0, 0, 0]; // throttle (axis2) in the middle = normal stance
+  const axes = (opts.axes || [0, 0, 0, 0, 0, 0, 0, 0]).slice(); // throttle (axis2) in the middle = normal stance
   const buttons = [];
   for (let i = 0; i < 24; i++) buttons.push({ pressed: false, value: 0, touched: false });
   const pad = {
@@ -124,6 +142,7 @@ function fakeTx12(opts) {
 // ---------------------------------------------------------------- node-side helpers
 // Each page gets a ctx: { page, errors, timeline: [{t,s,i,bad,label}] }
 async function drain(P, label) {
+  P.curLabel = label;
   const a = await P.page.evaluate(() => (window.__drain ? window.__drain() : []));
   for (const x of a) { x.label = label; P.timeline.push(x); }
   return a;
@@ -137,6 +156,7 @@ async function setAxes(P, vals) {
 async function collect(P, ms, label, onSample) {
   const out = [];
   const t0 = Date.now();
+  P.curLabel = label;
   while (Date.now() - t0 < ms) {
     await sleep(100);
     const a = await drain(P, label);
@@ -218,6 +238,13 @@ async function saveCaps(Q) {
   const c = await Q.page.evaluate(() => { const c = window.__cap; window.__cap = null; return c; });
   if (!c) return [];
   for (const im of c.imgs) fs.writeFileSync(path.join(SHOTS, im.name + '.png'), Buffer.from(im.url.split(',')[1], 'base64'));
+  if (c.fight) {
+    return c.imgs.map((im) => {
+      const F = im.info.fight || {}, P = F.punch || {}, L = F.lastPunch || {}, A = im.info.arena || {};
+      return `${im.name}.png[punch=${P.type || '-'}/${P.phase || '-'} lastPunch=${L.type || '-'} landed=${L.landed} N=${f(L.newtons, 0)} ` +
+        `bag angle=${f(A.angle, 3)} angVel=${f(A.angVel, 3)} swingDeg=${f(A.swingDeg, 1)} hits=${A.hits}]`;
+    }).concat(c.err ? ['capture error: ' + c.err] : []);
+  }
   return c.imgs.map((im) => `${im.name}.png[air=${im.info.airborne} h=${f(im.info.air && im.info.air.height, 0)} rot=${f(im.info.air && im.info.air.rot)} ` +
     `fallen=${im.info.fallen}${im.info.lastJump && !im.info.airborne ? ' landing=' + im.info.lastJump.landing : ''}]`).concat(c.err ? ['capture error: ' + c.err] : []);
 }
@@ -256,19 +283,146 @@ function jdesc(j) {
     `lastJump={h ${f(L.height, 1)}, dist ${f(L.distance, 1)}, air ${f(L.airTime)}, flips ${L.flips}, landing ${L.landing}, power ${f(L.power)}}`;
 }
 
+// Page width metrics (+ the elements that stick out past the viewport, if any).
+const scrollMetrics = () => ({
+  sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth,
+  bsw: document.body.scrollWidth, iw: window.innerWidth,
+  canvasW: (document.querySelector('canvas') || {}).clientWidth,
+  overflow: [...document.querySelectorAll('body *')].filter((el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.right > document.documentElement.clientWidth + 0.5;
+  }).slice(0, 8).map((el) => {
+    const r = el.getBoundingClientRect();
+    return `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : ''} right=${Math.round(r.right)} w=${Math.round(r.width)}`;
+  }),
+});
+
+// ---------------------------------------------------------------- v4 fight helpers
+// Fight switch: a 3-position switch on axis 5, -1 = walk position, +1 = fight position (stored as the input agent's
+// settings.fight; see FIGHT_STORE). 
+const SW = 5;
+const FIGHT_STORE = { v: 2, calibrated: true, fight: { kind: 'axis', index: SW, onValue: 1, offValue: -1 } };
+
+// Optionally flip the switch (axisVal), then poll every frame until mode === want and Arena.isActive() matches.
+async function switchMode(Q, axisVal, want, timeoutMs = 3000) {
+  return Q.page.evaluate(([v, want, sw, timeoutMs]) => new Promise((res) => {
+    if (v !== null) window.__setAxis(sw, v);
+    const t0 = performance.now();
+    const loop = () => {
+      const s = window.__game.state();
+      const act = !!(window.Arena && typeof window.Arena.isActive === 'function' && window.Arena.isActive());
+      const r = window.StickInput.read();
+      const done = s.mode === want && act === (want === 'fight');
+      const el = performance.now() - t0;
+      if (done || el > timeoutMs) {
+        res({ ms: done ? Math.round(el) : null, mode: s.mode, arena: act, fightObj: s.fight === null ? 'null' : typeof s.fight,
+          on: r.fight && r.fight.on, source: r.fight && r.fight.source, switchSet: r.fight && r.fight.switchSet, face: s.face, modeT: s.modeT });
+        return;
+      }
+      requestAnimationFrame(loop);
+    };
+    loop();
+  }), [axisVal, want, SW, timeoutMs]);
+}
+function mdesc(m) {
+  return `${m.ms === null ? 'NOT reached' : m.ms + ' ms'} (mode=${m.mode} Arena.isActive=${m.arena} state.fight=${m.fightObj} ` +
+    `read.fight.on=${m.on} source=${m.source} switchSet=${m.switchSet} face=${m.face})`;
+}
+
+// Right-stick punch paths, relative to facing (face +1: back = stick left). ySign maps "up" to the raw axis1 sign.
+// Back: neutral -> full back in 100 ms. Throw: after holdMs at the back, an eased path to full forward over T ms
+// (straight: along y = 0; uppercut: dips through the bottom; haymaker: arcs over the top), then back to neutral to re-arm.
+function backSteps(face) {
+  return [[0, { 0: 0, 1: 0 }], [50, { 0: -0.5 * face, 1: 0 }], [100, { 0: -1 * face, 1: 0 }]];
+}
+function throwSteps(kind, face, ySign, t0, T) {
+  const steps = [], N = 12, A = kind === 'uppercut' ? -0.95 : kind === 'haymaker' ? 0.95 : 0;
+  for (let k = 1; k <= N; k++) {
+    const u = 0.5 - 0.5 * Math.cos(Math.PI * (k / N)); // eased progress
+    steps.push([t0 + (T * k) / N, { 0: -Math.cos(Math.PI * u) * face, 1: A * Math.sin(Math.PI * u) * ySign }]);
+  }
+  steps.push([t0 + T + 150, { 0: 0.4 * face, 1: 0 }]);
+  steps.push([t0 + T + 230, { 0: 0, 1: 0 }]);
+  return steps;
+}
+const fightOf = (x) => (x && x.s && x.s.fight) || null;
+const punchIn = (x) => (x && x.i && x.i.fight && x.i.fight.punch) || null;
+
+// One punch gesture (or any action) and what came of it: input punch count/type/power, the game's lastPunch, bag hit.
+async function punch(Q, label, kind, face, ySign, opts = {}) {
+  const pre = await latest(Q, label + ':pre');
+  const T = opts.T || (kind === 'straight' ? 90 : 120);
+  let marks;
+  if (opts.action) marks = await opts.action();
+  else if (opts.chamberShot) {
+    await flick(Q, backSteps(face));
+    await sleep(opts.chamberMs || 450);
+    await shot(Q, opts.chamberShot);
+    marks = await flick(Q, throwSteps(kind, face, ySign, 0, T));
+  } else if (opts.slow) {
+    // slow drift: back, then a straight line through neutral to forward over opts.slow ms
+    const st = backSteps(face);
+    for (let k = 1; k <= 30; k++) st.push([400 + (opts.slow * k) / 30, { 0: (-1 + (2 * k) / 30) * face, 1: 0 }]);
+    st.push([400 + opts.slow + 300, { 0: 0, 1: 0 }]);
+    marks = await flick(Q, st);
+  } else marks = await flick(Q, backSteps(face).concat(throwSteps(kind, face, ySign, 100 + (opts.chamberMs || 350), T)));
+  await collect(Q, opts.waitMs || 1000, label);
+  const W = Q.timeline.filter((x) => x.t >= pre.t);
+  const last = W[W.length - 1];
+  const p0 = punchIn(pre) || {}, p1 = punchIn(last) || {};
+  const F0 = fightOf(pre) || {}, F1 = fightOf(last) || {};
+  const hit = W.find((x) => x.a && pre.a && x.a.hits > pre.a.hits);
+  return {
+    pre, last, W, marks, hitT: hit ? hit.t : null,
+    dCount: (p1.count || 0) - (p0.count || 0), type: p1.type, power: p1.power, windup: p1.windup, ms: p1.ms,
+    thrown: (F1.thrown || 0) - (F0.thrown || 0), lastPunch: F1.lastPunch || null,
+    hits: last.a && pre.a ? last.a.hits - pre.a.hits : NaN, lastHit: last.a && last.a.lastHit,
+    phases: [...new Set(W.map((x) => fightOf(x) && fightOf(x).punch && fightOf(x).punch.phase).filter(Boolean))],
+    modes: [...new Set(W.map((x) => x.s && x.s.mode))],
+  };
+}
+function pdesc(p) {
+  const L = p.lastPunch || {};
+  return `input: count +${p.dCount} type=${p.type} power=${f(p.power)} windup=${f(p.windup)} ms=${f(p.ms, 0)}; ` +
+    `game: thrown +${p.thrown} lastPunch={${L.type}, arm ${L.arm}, power ${f(L.power)}, landed ${L.landed}, ${f(L.newtons, 0)} N} ` +
+    `phases ${p.phases.join('>') || '-'}; bag hits +${p.hits}`;
+}
+// Fight-mode body stats over a window.
+function fstats(W) {
+  const S = W.filter((x) => x.s && x.s.fight);
+  const g = (fn) => S.map(fn).filter((v) => typeof v === 'number' && Number.isFinite(v));
+  const face = S.length ? S[0].s.face || 1 : 1;
+  const hx = g((x) => x.s.hipX);
+  return {
+    n: S.length, face,
+    duck: mean(g((x) => x.s.fight.duck)), lean: mean(g((x) => x.s.fight.lean)), stance: mean(g((x) => x.s.fight.stance)),
+    hipY: mean(g((x) => x.s.hipY)), hipX0: hx[0], hipX1: hx[hx.length - 1],
+    towardMax: Math.max(...hx.map((v) => (v - hx[0]) * face)), towardMin: Math.min(...hx.map((v) => (v - hx[0]) * face)),
+    bagDist: mean(g((x) => x.s.fight.bagDist)), minBagDist: Math.min(...g((x) => x.s.fight.bagDist)),
+    minGap: Math.min(...S.filter((x) => x.a && typeof x.a.x === 'number').map((x) => (x.a.x - x.s.hipX) * face)),
+    modes: [...new Set(W.map((x) => x.s && x.s.mode))], fallen: S.some((x) => x.s.fallen),
+  };
+}
+function fdesc(m) {
+  return `n=${m.n} duck=${f(m.duck)} lean=${f(m.lean)} stance=${f(m.stance)} hipY=${f(m.hipY, 1)} hipX ${f(m.hipX0, 1)}->${f(m.hipX1, 1)} ` +
+    `(toward bag: max ${f(m.towardMax, 1)} min ${f(m.towardMin, 1)}) bagDist=${f(m.bagDist, 1)} (min ${f(m.minBagDist, 1)}) ` +
+    `hip-to-bag-centre min=${f(m.minGap, 1)} modes=${JSON.stringify(m.modes)} fallen=${m.fallen}`;
+}
+
 async function shot(P, name) {
   await P.page.screenshot({ path: path.join(SHOTS, name + '.png') });
 }
 
-async function openPage(browser, gamepad, viewport = { width: 1280, height: 720 }) {
+async function openPage(browser, gamepad, viewport = { width: 1280, height: 720 }, extra = {}) {
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
-  const P = { ctx, page, errors: [], timeline: [] };
+  const P = { ctx, page, errors: [], timeline: [], curLabel: 'load' };
   // Keep the test hermetic: external requests (web fonts) get an empty 200 instead of a network error.
   await page.route(/^https?:/, (route) => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
-  page.on('pageerror', (e) => P.errors.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error') P.errors.push('console.error: ' + m.text()); });
-  await page.addInitScript(fakeTx12, { gamepad });
+  // Each error is tagged with the test phase (label) in progress, e.g. "pageerror [F3uppercut]: ...".
+  page.on('pageerror', (e) => P.errors.push(`pageerror [${P.curLabel}]: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error') P.errors.push(`console.error [${P.curLabel}]: ${m.text()}`); });
+  await page.addInitScript(fakeTx12, { gamepad, store: extra.store || null, axes: extra.axes || null });
   await page.goto(URL);
   await page.waitForTimeout(1500);
   await drain(P, 'load');
@@ -668,6 +822,170 @@ function analyseFalls(timeline) {
       `${falls.length} fall(s): ` + (falls.map((F) => `[${F.label} dir=${F.dir} ${F.durMs | 0}ms pre|velX|=${f(F.preVel, 0)} max|velX|=${f(F.durVel, 0)} ` +
         `preHip=${f(F.preHip, 0)} maxHip=${f(F.durHip, 0)}]`).join(' ') || 'none'));
 
+    // ================= v4: fight mode (labels start with "F") =================
+    // A separate gamepad page whose saved settings include a fight switch on axis 5; the switch starts in the walk position.
+    const FP = await openPage(browser, true, { width: 1280, height: 720 }, { store: FIGHT_STORE, axes: [0, 0, 0, 0, 0, -1, 0, 0] });
+    allPages.push(FP);
+    const fsince = (t) => FP.timeline.filter((x) => x.t >= t);
+    const armCap = (Q, names, want) => Q.page.evaluate(([names, want]) => { window.__cap = { fight: true, done: {}, imgs: [], want, names }; }, [names, want]);
+    const fightCaps = [];
+
+    // ---- F1. the switch
+    const hasArena = await FP.page.evaluate(() => !!(window.Arena && typeof window.Arena.state === 'function' &&
+      typeof window.Arena.isActive === 'function' && typeof window.Arena.enter === 'function'));
+    const f1pre = await latest(FP, 'F1pre');
+    const preArena = await FP.page.evaluate(() => !!(window.Arena && window.Arena.isActive && window.Arena.isActive()));
+    const f1in = f1pre.i && f1pre.i.fight;
+    const in1 = await switchMode(FP, 1, 'fight');
+    await collect(FP, 1500, 'F1stance');
+    await shot(FP, 'fight-stance');
+    const out1 = await switchMode(FP, -1, 'walk');
+    await collect(FP, 700, 'F1walk');
+    await setAxes(FP, { [SW]: 0 });               // 3-position switch in the middle: not the fight position
+    const midW = await collect(FP, 700, 'F1middle');
+    const midModes = [...new Set(midW.map((x) => x.s && x.s.mode))];
+    const in2 = await switchMode(FP, 1, 'fight');
+    await collect(FP, 1500, 'F1stance2');
+    const inFight = in2.ms !== null;
+    check('F1. fight switch on axis 5: fight position -> mode "fight" + Arena active within 0.6 s; walk position -> "walk"',
+      hasArena && f1pre.s.mode === 'walk' && f1in && f1in.switchSet === true && !f1in.on && !preArena &&
+        in1.ms !== null && in1.ms <= 600 && out1.ms !== null && out1.ms <= 600 && inFight && in2.ms <= 600,
+      `Arena API=${hasArena}; before: mode=${f1pre.s.mode} read.fight=${JSON.stringify(f1in && { on: f1in.on, source: f1in.source, switchSet: f1in.switchSet })} ` +
+      `Arena.isActive=${preArena}\n        to fight: ${mdesc(in1)}\n        back to walk: ${mdesc(out1)}\n        ` +
+      `middle position (axis5=0) modes: ${JSON.stringify(midModes)}\n        to fight again: ${mdesc(in2)}`);
+
+    // facing and the right stick's up direction (contract: raw axis1 + = up = aim.y +)
+    const face = (await latest(FP, 'Fface')).s.face || 1;
+    await setAxes(FP, { 1: 0.9 });
+    const yProbe = await latest(FP, 'Fprobe');
+    await setAxes(FP, { 0: -0.9 * face, 1: 0 });   // probe x on the BACK side, so no quick jab is thrown
+    const xProbe = await latest(FP, 'Fprobe');
+    await setAxes(FP, { 0: 0, 1: 0 });
+    await collect(FP, 600, 'Fprobe0');
+    const aimY = yProbe.i && yProbe.i.fight && yProbe.i.fight.aim ? yProbe.i.fight.aim.y : NaN;
+    const aimX = xProbe.i && xProbe.i.fight && xProbe.i.fight.aim ? xProbe.i.fight.aim.x : NaN;
+    const ySign = aimY < 0 ? -1 : 1;
+    const chargeBack = xProbe.i && xProbe.i.fight ? xProbe.i.fight.charge : NaN;
+    console.log(`   fight probes: face=${face} raw axis1=+0.9 -> aim.y=${f(aimY)}; raw axis0=${-0.9 * face} -> aim.x=${f(aimX)} charge=${f(chargeBack)}`);
+
+    // ---- F4. first punch from the default entry position lands; the bag swings, then settles
+    const f4pre = await latest(FP, 'F4pre');
+    await armCap(FP, { impact: 'punch-straight-impact', swing: 'bag-swinging' }, { impact: 1, swing: 1 });
+    const p4 = await punch(FP, 'F4straight', 'straight', face, ySign, { waitMs: 8500 });
+    fightCaps.push(...await saveCaps(FP));
+    {
+      const A = p4.W.filter((x) => x.a && typeof x.a.angle === 'number');
+      const tH = p4.hitT;
+      const before = A.filter((x) => tH === null || x.t < tH);
+      const ang0 = mean(before.map((x) => x.a.angle));
+      const dev = (x) => Math.abs(x.a.angle - ang0);
+      const win = (a, b) => A.filter((x) => tH !== null && x.t >= tH + a && x.t <= tH + b);
+      const maxOf = (arr, fn) => (arr.length ? Math.max(...arr.map(fn)) : NaN);
+      const preAmp = maxOf(before, dev), prePeak = maxOf(before, (x) => Math.abs(x.a.angVel));
+      const peakAV = maxOf(win(0, 1000), (x) => Math.abs(x.a.angVel));
+      const amp1 = maxOf(win(300, 2800), dev), amp2 = maxOf(win(4300, 6800), dev);
+      const sw1 = maxOf(win(300, 2800), (x) => Math.abs(x.a.swingDeg)), sw2 = maxOf(win(4300, 6800), (x) => Math.abs(x.a.swingDeg));
+      // swing period from zero crossings of the angle (about its rest value) after the hit
+      const zc = []; const post = win(0, 7000);
+      for (let k = 1; k < post.length; k++) if (Math.sign(post[k].a.angle - ang0) !== Math.sign(post[k - 1].a.angle - ang0)) zc.push(post[k].t);
+      const period = zc.length >= 3 ? (2 * (zc[zc.length - 1] - zc[0])) / (zc.length - 1) / 1000 : NaN;
+      const L = p4.lastPunch || {};
+      const LH = p4.lastHit || {};
+      const bagBad = FP.timeline.filter((x) => x.bad && /arena/.test(x.bad)).length;
+      const bd0 = fightOf(f4pre) ? fightOf(f4pre).bagDist : NaN;
+      check('F4. straight from the default entry position lands (landed, newtons > 0); bag swings, then settles (amplitude decays); bag never NaN',
+        p4.dCount === 1 && p4.type === 'straight' && L.landed === true && L.newtons > 0 && p4.hits >= 1 && tH !== null &&
+          peakAV > Math.max(5 * prePeak, 0.02) && amp1 > Math.max(3 * preAmp, 0.003) && amp2 < 0.95 * amp1 && bagBad === 0,
+        `bagDist at entry=${f(bd0, 1)} px; ${pdesc(p4)}; Arena.lastHit={power ${f(LH.power)}, ${f(LH.newtons, 0)} N}\n        ` +
+        `bag: before hit max|dAngle|=${f(preAmp, 4)} rad max|angVel|=${f(prePeak, 3)}; peak |angVel| in 1 s after hit=${f(peakAV, 3)} rad/s; ` +
+        `amplitude 0.3-2.8 s after=${f(amp1, 4)} rad (${f(sw1, 1)} deg) vs 4.3-6.8 s after=${f(amp2, 4)} rad (${f(sw2, 1)} deg) -> ${f(amp2 / amp1)}x; ` +
+        `swing period ~${f(period)} s; arena NaN frames=${bagBad}`);
+    }
+
+    // ---- F3. punch gestures: straight, uppercut (through the bottom), haymaker (over the top); arms alternate; slow drift = nothing
+    await armCap(FP, { impact: 'punch-straight2-impact' }, { impact: 1 });
+    const g1 = await punch(FP, 'F3straight', 'straight', face, ySign, { chamberShot: 'fight-chamber', waitMs: 1100 });
+    fightCaps.push(...await saveCaps(FP));
+    await armCap(FP, { impact: 'punch-uppercut-impact' }, { impact: 1 });
+    const g2 = await punch(FP, 'F3uppercut', 'uppercut', face, ySign, { waitMs: 1100 });
+    fightCaps.push(...await saveCaps(FP));
+    await armCap(FP, { impact: 'punch-haymaker-impact' }, { impact: 1 });
+    const g3 = await punch(FP, 'F3haymaker', 'haymaker', face, ySign, { waitMs: 1100 });
+    fightCaps.push(...await saveCaps(FP));
+    const gs = await punch(FP, 'F3slow', 'straight', face, ySign, { slow: 1500, waitMs: 900 });
+    const gOk = (g, t) => g.dCount === 1 && g.type === t && g.lastPunch && g.lastPunch.type === t && g.thrown === 1;
+    const arms = [p4, g1, g2, g3].map((g) => g.lastPunch && g.lastPunch.arm);
+    const alt = arms.every(Boolean) && arms[1] !== arms[2] && arms[2] !== arms[3];
+    check('F3. gestures: back->forward = straight, back->bottom->forward = uppercut, back->top->forward = haymaker; arms alternate; slow 1.5 s drift = no punch',
+      gOk(g1, 'straight') && gOk(g2, 'uppercut') && gOk(g3, 'haymaker') && alt && gs.dCount === 0 && gs.thrown === 0 && aimY > 0.5,
+      `right stick up (raw axis1 +0.9) -> aim.y=${f(aimY)} (contract: up = +)\n        straight: ${pdesc(g1)}\n        uppercut: ${pdesc(g2)}\n        ` +
+      `haymaker: ${pdesc(g3)}\n        arms (F4 straight, straight, uppercut, haymaker): ${arms.join(', ')}\n        slow drift: ${pdesc(gs)}`);
+
+    // ---- F2. no jumping in fight mode
+    const f2pre = await latest(FP, 'F2pre');
+    await flick(FP, [[0, { 2: -1 }], [400, { 2: -0.4 }], [416, { 2: 0.3 }], [432, { 2: 0.8 }], [448, { 2: 1 }]]);
+    await collect(FP, 1500, 'F2flick');
+    const w2 = fsince(f2pre.t);
+    const f2last = w2[w2.length - 1];
+    await setAxes(FP, { 2: 0 });
+    await collect(FP, 800, 'F2settle');
+    const air2 = w2.some((x) => x.s && x.s.airborne);
+    const maxDuck2 = Math.max(...w2.map((x) => (fightOf(x) ? fightOf(x).duck : 0)));
+    check('F2. fight mode: a left-stick flick down/up bobs (duck > 0.2) but does not jump (jumps and jump.count unchanged, never airborne)',
+      f2last.s.jumps === f2pre.s.jumps && f2last.i.jump.count === f2pre.i.jump.count && !air2 && w2.every((x) => x.s.mode === 'fight') && maxDuck2 > 0.2,
+      `state.jumps ${f2pre.s.jumps}->${f2last.s.jumps}, read.jump.count ${f2pre.i.jump.count}->${f2last.i.jump.count}, airborne=${air2}, ` +
+      `modes=${JSON.stringify([...new Set(w2.map((x) => x.s.mode))])}, max duck during the flick=${f(maxDuck2)}`);
+
+    // ---- F5. body: duck, lean toward / away from the bag (re-enter first so the bag hangs still and he is at the entry spot)
+    const out5 = await switchMode(FP, -1, 'walk');
+    await collect(FP, 600, 'F5walk');
+    const in5 = await switchMode(FP, 1, 'fight');
+    await collect(FP, 1500, 'F5settle');
+    const stance = fstats(await collect(FP, 1000, 'F5stance'));
+    await setAxes(FP, { 2: -1 });
+    await collect(FP, 1000, 'F5duck:settle');
+    const duck = fstats(await collect(FP, 1000, 'F5duck'));
+    await shot(FP, 'fight-duck');
+    await setAxes(FP, { 2: 0 });
+    await collect(FP, 1200, 'F5up');
+    const face5 = stance.face;
+    await setAxes(FP, { 3: 0.8 * face5 });
+    const leanIn = fstats(await collect(FP, 1500, 'F5leanIn'));
+    await shot(FP, 'fight-lean-in');
+    await setAxes(FP, { 3: 0 });
+    await collect(FP, 1200, 'F5centre');
+    await setAxes(FP, { 3: -0.8 * face5 });
+    const leanOut = fstats(await collect(FP, 1500, 'F5leanOut'));
+    await setAxes(FP, { 3: 0 });
+    await collect(FP, 1000, 'F5centre2');
+    check('F5a. fight duck: left stick down -> fight.duck > 0.6 and hips clearly lower than the stance',
+      duck.duck > 0.6 && duck.hipY < stance.hipY - 8 && !duck.fallen,
+      `re-entered: ${mdesc(in5)}\n        stance: ${fdesc(stance)}\n        duck:   ${fdesc(duck)}\n        ` +
+      `hip drop=${f(stance.hipY - duck.hipY, 1)} px (${f(duck.hipY / stance.hipY)}x)`);
+    const lim = (m) => Math.max(Math.abs(m.towardMax), Math.abs(m.towardMin));
+    check('F5b. fight lean 0.8 for 1.5 s: toward the bag he shuffles in a little (3..150 px) without passing into it (bagDist >= -2); away -> moves away',
+      leanIn.towardMax >= 3 && lim(leanIn) < 150 && leanIn.minBagDist >= -2 && leanIn.minGap > 0 && leanIn.lean > 0.3 &&
+        leanOut.towardMin <= -3 && lim(leanOut) < 150 && leanOut.lean < -0.3 && !leanIn.fallen && !leanOut.fallen,
+      `toward: ${fdesc(leanIn)}\n        away:   ${fdesc(leanOut)}`);
+
+    // ---- F6. back to walk mode: walking and jumping as before
+    const out6 = await switchMode(FP, -1, 'walk');
+    await collect(FP, 800, 'F6walk0');
+    await setAxes(FP, { 0: 0.6 });
+    await collect(FP, 1500, 'F6walk:pre');
+    const w6 = stats(await collect(FP, 1500, 'F6walk'));
+    await centre(FP, 'F6centre');
+    const t6 = (await latest(FP, 'F6pre')).t;
+    await flick(FP, [[0, { 2: -1 }], [500, { 2: 1 }]]);
+    await collect(FP, 2500, 'F6jump');
+    const j6 = analyseJump(fsince(t6), standHipY);
+    await centre(FP, 'F6centre2');
+    check('F6. switch back to walk mode: walks (velX at 0.6 >= 0.75x the earlier baseline) and jumps (+1 take-off, lands, not fallen)',
+      out6.ms !== null && w6.velX >= 0.75 * walkR.velX && j6.tookOff && j6.landed && !j6.fellAny && j6.jumps1 - j6.jumps0 === 1,
+      `to walk: ${mdesc(out6)}\n        walk 0.6: velX=${f(w6.velX, 1)} vs baseline ${f(walkR.velX, 1)} (${f(w6.velX / walkR.velX)}x) modes=${JSON.stringify(w6.modes)}\n        ` +
+      `jump: ${jdesc(j6)}`);
+    console.log('   fight screenshots: ' + fightCaps.join(' '));
+
     // ================= Keyboard page =================
     const K = await openPage(browser, false);
     allPages.push(K);
@@ -720,38 +1038,62 @@ function analyseFalls(timeline) {
       `${jdesc(kj)}; state.jumps ${kj0.s.jumps}->${kjAfter.s.jumps}, input count ${kj0.i.jump.count}->${kjAfter.i.jump.count}, ` +
       `page scrolled=${await K.page.evaluate(() => window.scrollY)}`);
 
+    // ---- F7. keyboard fight mode: F toggles (no switch set, no pad), J/K/L punch
+    await centre(K, 'FkCentre');
+    await kb.press('f');
+    const kIn = await switchMode(K, null, 'fight');
+    await collect(K, 1200, 'FkStance');
+    const kp = {};
+    for (const [key, type] of [['j', 'straight'], ['k', 'uppercut'], ['l', 'haymaker']]) {
+      kp[type] = await punch(K, 'Fk' + type, type, 1, 1, { action: async () => { await kb.press(key); return []; }, waitMs: 1100 });
+    }
+    await shot(K, 'fight-keyboard');
+    await kb.press('f');
+    const kOut = await switchMode(K, null, 'walk');
+    const kOk = (g, t) => g.dCount === 1 && g.type === t && g.lastPunch && g.lastPunch.type === t && g.thrown === 1;
+    check('F7. keyboard: F enters fight mode (no switch set), J/K/L throw straight/uppercut/haymaker, F leaves',
+      kIn.ms !== null && kIn.on === true && kOk(kp.straight, 'straight') && kOk(kp.uppercut, 'uppercut') && kOk(kp.haymaker, 'haymaker') && kOut.ms !== null,
+      `F: ${mdesc(kIn)}\n        J: ${pdesc(kp.straight)}\n        K: ${pdesc(kp.uppercut)}\n        L: ${pdesc(kp.haymaker)}\n        F again: ${mdesc(kOut)}`);
+
     // ================= 360 px wide page =================
     const M = await openPage(browser, true, { width: 360, height: 740 });
     allPages.push(M);
     await collect(M, 800, 'mobile');
-    const sw = await M.page.evaluate(() => ({
-      sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth,
-      bsw: document.body.scrollWidth, iw: window.innerWidth,
-      canvasW: (document.querySelector('canvas') || {}).clientWidth,
-      overflow: [...document.querySelectorAll('body *')].filter((el) => {
-        const r = el.getBoundingClientRect();
-        return r.width > 0 && r.right > document.documentElement.clientWidth + 0.5;
-      }).slice(0, 8).map((el) => {
-        const r = el.getBoundingClientRect();
-        return `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).join('.') : ''} right=${Math.round(r.right)} w=${Math.round(r.width)}`;
-      }),
-    }));
+    const sw = await M.page.evaluate(scrollMetrics);
     await shot(M, 'mobile-360');
     await M.page.screenshot({ path: path.join(SHOTS, 'mobile-360-full.png'), fullPage: true });
     check('14. width 360: no horizontal scroll', sw.sw <= sw.cw && sw.bsw <= sw.iw, JSON.stringify(sw));
 
+    // ================= 360 px wide page in fight mode (switch already in the fight position) =================
+    const M2 = await openPage(browser, true, { width: 360, height: 740 }, { store: FIGHT_STORE, axes: [0, 0, 0, 0, 0, 1, 0, 0] });
+    allPages.push(M2);
+    const m2 = await switchMode(M2, null, 'fight');
+    await collect(M2, 1200, 'Fmobile');
+    const sw2 = await M2.page.evaluate(scrollMetrics);
+    await shot(M2, 'fight-360');
+    await M2.page.screenshot({ path: path.join(SHOTS, 'fight-360-full.png'), fullPage: true });
+
     // ================= whole-run checks =================
     const bad = [];
     for (const Q of allPages) for (const x of Q.timeline) if (x.bad) bad.push(`${x.label}: ${x.bad}`);
-    check('13. no NaN/Infinity in state() or read() at any sampled frame',
+    check('13. no NaN/Infinity in state(), read() or Arena.state() at any sampled frame',
       bad.length === 0 && allPages.every((Q) => Q.timeline.length > 0),
       `frames sampled: ${allPages.map((Q) => Q.timeline.length).join('/')}; bad: ${JSON.stringify(bad.slice(0, 5))}${bad.length > 5 ? ' (+' + (bad.length - 5) + ')' : ''}`);
     const errs = [].concat(...allPages.map((Q) => Q.errors));
     check('1b. no page/console errors during the whole run (gamepad, keyboard and 360 px pages)', errs.length === 0, JSON.stringify(errs));
     const jBad = bad.filter((b) => /^J/.test(b));
     const jFrames = [].concat(...allPages.map((Q) => Q.timeline.filter((x) => /^J/.test(x.label)))).length;
-    check('J7. jump phases: no NaN/Infinity and no page/console errors', jBad.length === 0 && errs.length === 0 && jFrames > 0,
-      `jump-phase frames sampled: ${jFrames}; NaN: ${JSON.stringify(jBad.slice(0, 5))}; errors: ${errs.length}`);
+    const jErrs = errs.filter((e) => /\[J/.test(e));
+    check('J7. jump phases: no NaN/Infinity and no page/console errors', jBad.length === 0 && jErrs.length === 0 && jFrames > 0,
+      `jump-phase frames sampled: ${jFrames}; NaN: ${JSON.stringify(jBad.slice(0, 5))}; jump-phase errors: ${JSON.stringify(jErrs)}`);
+    const fFrames = [].concat(...allPages.map((Q) => Q.timeline.filter((x) => /^F/.test(x.label) || Q === FP || Q === M2)));
+    const fBad = fFrames.filter((x) => x.bad).map((x) => `${x.label}: ${x.bad}`);
+    const fightFrames = fFrames.filter((x) => x.s && x.s.mode === 'fight').length;
+    const fErrs = [].concat(FP.errors, M2.errors, K.errors.filter((e) => /\[F/.test(e)));
+    check('F8. fight mode: no NaN/Infinity (state, read, Arena), no page/console errors; at 360 px in fight mode no horizontal scroll',
+      fBad.length === 0 && fErrs.length === 0 && fightFrames > 0 && m2.ms !== null && sw2.sw <= sw2.cw && sw2.bsw <= sw2.iw,
+      `fight-page frames: ${fFrames.length} (in fight mode: ${fightFrames}); NaN: ${JSON.stringify(fBad.slice(0, 5))}; fight errors: ${JSON.stringify(fErrs)}; ` +
+      `360 px: ${mdesc(m2)} ${JSON.stringify(sw2)}`);
   } catch (e) {
     check('test harness', false, e && e.stack ? e.stack : String(e));
   } finally {

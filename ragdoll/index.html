@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ragdoll walker</title>
-<meta name="claude:search" content="Ragdoll walker game: a physics ragdoll steered with both RadioMaster TX12 sticks (USB HID gamepad). Right stick sets speed continuously from shuffle to sprint; left stick moves his centre of mass to crouch, stand tall, lean into a run or lean back to brake, and he falls if he leans too far. Flick the left stick down then up to jump (deeper and faster = higher); hold the lean in the air to spin into backflips, front flips and running double flips, then let go at the right moment to land on your feet or bail. Keyboard fallback (Space jumps), balance meter and speed gauge HUD">
+<meta name="claude:search" content="Ragdoll walker game: a physics ragdoll steered with both RadioMaster TX12 sticks (USB HID gamepad). Right stick sets speed continuously from shuffle to sprint; left stick moves his centre of mass to crouch, stand tall, lean into a run or lean back to brake, and he falls if he leans too far. Flick the left stick down then up to jump (deeper and faster = higher); hold the lean in the air to spin into backflips, front flips and running double flips, then let go at the right moment to land on your feet or bail. Fight mode: flip a switch on the radio to step into a boxing gym with a swinging heavy bag; the right stick throws punches (pull back to load, swing through for a jab or cross, down-and-through for an uppercut, up-and-over for a haymaker, arms alternate), the left stick leans, ducks and shuffles; hits land with hit-stop, force in newtons, combos and optional sound. Keyboard fallback (Space jumps, F fight mode, J K L punches), balance meter, speed gauge and punch HUD">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
@@ -69,15 +69,26 @@
     border: 1px solid var(--line); background: var(--bg); color: var(--ink);
   }
   .warn { color: var(--accent); font-weight: 600; margin: 0; }
+  .how h3 { margin: 14px 0 6px; font-size: 16px; font-weight: 800; }
+  #sound {
+    margin-left: auto; align-self: center;
+    font: 600 14px/1 "Bricolage Grotesque", system-ui, sans-serif;
+    color: #fff; background: transparent; border: 1px solid #5b6875; border-radius: 999px;
+    padding: 7px 14px; cursor: pointer;
+  }
+  #sound:hover { border-color: var(--accent); }
+  #sound:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #sound[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
 </style>
 </head>
 <body>
 <header>
   <h1>Ragdoll <span>walker</span></h1>
   <p>Steer a wobbly ragdoll with both TX12 sticks.</p>
+  <button id="sound" type="button" aria-pressed="false" title="Punch sounds in fight mode">Sound: off</button>
 </header>
 
-<div id="stage-wrap"><canvas id="stage" aria-label="Ragdoll figure walking, jumping and flipping on a ground with distance markers, with speed, centre-of-mass and balance readouts"></canvas></div>
+<div id="stage-wrap"><canvas id="stage" aria-label="Ragdoll figure walking, jumping and flipping on a ground with distance markers, or boxing a heavy bag in a gym, with speed, centre-of-mass, balance and punch readouts"></canvas></div>
 
 <main>
   <section>
@@ -97,11 +108,20 @@
       <li><b>Jump</b>: pull the left stick down, then flick it up fast — deeper and faster = higher. To flip, hold the lean in the air (back = backflip, forward = front flip), then <b>let go</b> about three-quarters of the way round so he opens up and lands. Hold it too long and he over-rotates and bails.</li>
       <li>No radio? <kbd>←</kbd> <kbd>→</kbd> move (<kbd>Shift</kbd> faster), <kbd>W</kbd> <kbd>S</kbd> height, <kbd>A</kbd> <kbd>D</kbd> lean, <kbd>Space</kbd> jump.</li>
     </ol>
+    <h3>Fight mode</h3>
+    <ol>
+      <li>Press <b>Set up fight mode</b> in the controller panel once to pick the switch. Then <b>flip that switch</b> and he walks into a gym, gloves on, in front of a heavy bag. Flip it back to go outside again.</li>
+      <li><b>Right stick</b> throws punches. Pull it <b>back</b> (away from the bag) to load the fist, then <b>swing it through</b> toward the bag: straight through = jab / cross, <b>down and through</b> = uppercut, <b>up and over</b> = haymaker. Faster and from further back = harder. The arms take turns.</li>
+      <li><b>Left stick</b> moves his body: sideways leans toward or away from the bag (push it all the way and he shuffles in or out), down ducks, up stands tall. No jumping in here.</li>
+      <li>Hit the bag hard and it swings — stay in its way and it bumps you back. Turn on <b>Sound</b> (top right) to hear the thuds.</li>
+      <li>No radio? <kbd>F</kbd> fight mode, <kbd>J</kbd> straight, <kbd>K</kbd> uppercut, <kbd>L</kbd> haymaker (<kbd>Shift</kbd> = full power), <kbd>A</kbd> <kbd>D</kbd> lean, <kbd>S</kbd> duck.</li>
+    </ol>
   </section>
 </main>
 
 <script src="input.js"></script>
 <script src="hud.js"></script>
+<script src="arena.js"></script>
 <script src="game.js"></script>
 </body>
 </html>
