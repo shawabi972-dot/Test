@@ -126,7 +126,8 @@ read().fight = {
   on: bool,                 // fight mode wanted (switch in its fight position, or keyboard F toggle)
   source: 'switch'|'keyboard'|'none', switchSet: bool,
   aim: { x, y },            // right stick: x = calibrated move axis, y = calibrated aimY axis; -1..1, right +x, UP +y
-  charge: 0..1,             // live wind-up: how far the right stick is held BACK (opposite to the facing set below)
+  charge: 0..1,             // live wind-up: how far the right stick is held BACK (opposite to the facing set below),
+                            //   or the wind-up a load held in the bottom / top corner came from (it stays loaded)
   preview: null|'straight'|'uppercut'|'haymaker', // the type the punch being loaded/thrown would be right now
   punch: { count, type: 'straight'|'uppercut'|'haymaker', power: 0.25..1, windup: 0..1, ms }, // count +1 per throw
   trail: [ { x, y, age } ]  // last ~600 ms of aim samples (age in ms) for the HUD gesture pad
@@ -137,7 +138,8 @@ from depth). Leaving BACK starts a throw; reaching FORWARD fires it; type from t
 dipped to y <= -0.45 => uppercut, rose to y >= +0.45 => haymaker (if both, the bigger excursion), else straight.
 Throw speed is timed from leaving the wind-up (or from a bottom/top corner held >= 80 ms, which keeps the
 uppercut/haymaker type through a pause) to FORWARD, scaled to a full back->forward distance: <= 110 ms = full
-speed, slower falls off on a log scale, > 380 ms = a drift (no punch). Power = 0.25 + 0.75 * speed^1.5 *
+speed, slower falls off on a log scale, > 380 ms = a drift (no punch), unless its last part snaps from the centre to
+FORWARD within 60 ms. Power = 0.25 + 0.75 * speed^1.5 *
 (0.7 + 0.2 * windup + 0.1 * extension). Must come back to xr < 0.3 to re-arm.
 Quick jab: centre (xr <= 0.15) to FORWARD within 75 ms (a centre->full flick up to ~350 ms) = straight with
 windup 0, weaker the slower it is. Slower = a drift, no punch.
@@ -167,6 +169,7 @@ Arena.drawBag(ctx, view)         // ceiling mount, chain, bag (with dent), floor
 Arena.drawFx(ctx, view)          // hit particles / rings; drawn AFTER the fighter
 Arena.state() -> { active, x, y, angle, angVel, swingDeg, hits, lastHit: { power, newtons, t } | null }
 Arena.enableSound() -> Promise<bool>  // call from a click handler; synthesised WebAudio thuds, no files. Arena.soundOn
+Arena.whoosh(power)              // a fist swung through the air (game.js calls it as a punch of power >= 0.4 starts its extension); silent while sound is off
 Realism: ~35 kg leather heavy bag, ~1.2 m long (~115 px), ~0.36 m wide (~35 px), bottom ~0.65 m (~63 px) above the floor,
 hanging on short straps + chain from a swivel on a ceiling beam; compound pendulum (chain and bag can bend at the swivel),
 air/swivel damping, dents and wobble on impact.

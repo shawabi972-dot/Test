@@ -405,7 +405,7 @@
     out.fight = {
       on: fightOn, source: fsrc, switchSet: swSet,
       aim: { x: noNegZero(aimX), y: noNegZero(aimY) },
-      charge: punching ? chargeOf(xr, aimY) : 0,
+      charge: punching ? Math.max(chargeOf(xr, aimY), heldLoad()) : 0,
       preview: punching ? punchPreview() : null,
       punch: { count: pg.count, type: pg.type, power: pg.power, windup: pg.windup, ms: pg.ms,
                ago: pg.count ? Math.round(tNow - pg.lastT) : -1, speed: pg.speed, ext: pg.ext },
@@ -486,6 +486,7 @@
   var P_TRANSIT_FULL_MS = 90;   // ...this fast or faster = full speed
   var P_JAB_FROM = 0.15;        // a jab starts when the stick leaves the centre (xr <= 0.15)...
   var P_JAB_MS = 75;            // ...and must reach FORWARD within this long (a centre->full flick of up to ~350 ms; slower ones fire weaker)
+  var P_SNAP_MS = 60;           // a slow swing from the back still fires if it snaps from the centre to FORWARD this fast
   var P_SETTLE_MS = 45;         // after reaching FORWARD, wait at most this long for the full extension
   var P_GAP_MS = 200;           // no reads for this long (tab hidden): forget the gesture
   var P_TRAIL_MS = 600;
@@ -523,6 +524,11 @@
     return -x + (r + x) * clamp((-x - 0.2) / 0.3, 0, 1);
   }
   function chargeOf(xr, y) { return clamp((backDepth(xr, y) - 0.05) / 0.9, 0, 1); }
+  // A wind-up carried on into the bottom / top corner and held there is still a wind-up (an uppercut or
+  // haymaker kept loaded): the wind-up it came from, once the stick has settled there P_HOLD_MS.
+  function heldLoad() {
+    return pg.state === 'throw' && pg.cIn && pg.cornerT >= pg.cAt + P_HOLD_MS ? clamp((pg.depth - 0.05) / 0.9, 0, 1) : 0;
+  }
   function speedFromMs(ms) { return clamp((P_TRANSIT_MAX_MS - ms) / (P_TRANSIT_MAX_MS - P_TRANSIT_FULL_MS), 0, 1); }
   // Normalised throw time -> speed 0..1 on a log scale (110 ms = 1, ~200 ms = 0.58, ~280 ms = 0.34, 450 ms = 0).
   function speedFromNorm(ms) {
@@ -630,7 +636,7 @@
           var W = clamp((pg.depth - 0.5) / 0.45, 0, 1);
           if (dtN <= P_THROW_MAX_MS) reachForward('throw', cT, speedFromNorm(dtN), W, cT - startT, c);
           // Slow overall but snapped through at the end: still a throw, keeping its type and wind-up.
-          else if (jabMs <= P_JAB_MS) reachForward('throw', cT, speedFromNorm(normThrowMs(jabMs, P_JAB_FROM)), W, jabMs, c);
+          else if (jabMs <= P_SNAP_MS) reachForward('throw', cT, speedFromNorm(normThrowMs(jabMs, P_JAB_FROM)), W, jabMs, c);
           else pg.state = 'idle';          // too slow: a drift, no punch
         } else {
           if (y < pg.minY) pg.minY = y;

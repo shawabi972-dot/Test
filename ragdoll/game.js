@@ -914,58 +914,71 @@
       duck: { pel: [-8, 30], torso: 0.53, head: 0.06, lf: { heel: 0 }, rf: { heel: 2 }, lh: [-9, -3], rh: [-1, -2] },
       tall: { pel: [0, -5], torso: -0.08, head: -0.1, lf: { heel: 5 }, rf: { heel: 5 }, lh: [0, -2], rh: [0, -1] },
     },
-    // the live wind-up of a straight (stick held back): the shoulders turn away (neck back), the weight
-    // settles on the rear foot (lead heel up), the fist cocks back by the chest with the elbow out behind
+    // the live wind-up of a straight (stick held back), as karate chambers it: the shoulders turn away (neck
+    // back), the weight settles on the rear foot (lead heel up), the fist is pulled back to the ribs with the
+    // elbow driven straight back behind him; the other hand stays up in front, to snap back as the punch goes
     CHAMBER: {
-      lead: { pel: [-7, 3], torso: -0.13, head: -0.1, lf: { heel: 3 }, rf: { heel: -3 }, lh: [5, 15], rh: [17, -10] },
-      rear: { pel: [-8, 3], torso: -0.16, head: -0.1, lf: { heel: 2 }, rf: { heel: -3 }, lh: [40, -12], rh: [-3, 15] },
+      lead: { pel: [-7, 3], torso: -0.13, head: -0.1, lf: { heel: 3 }, rf: { heel: -3 }, lh: [2, 20], rh: [16, -12] },
+      rear: { pel: [-8, 3], torso: -0.16, head: -0.1, lf: { heel: 2 }, rf: { heel: -3 }, lh: [40, -12], rh: [-7, 21] },
     },
+    // Every punch: the hips turn first and the fist arrives last, the elbow stays behind the fist, and the
+    // other hand snaps back to the chin as the punch goes out (karate's hikite), which is where the snap comes from.
     MOVES: {
       jab: {
         arm: "lead",
         type: "straight",
         target: "head ~ y -150",
         ease: { chamber: "inOut", extend: "linear", impact: "out2", retract: "inOut" },
-        keys: [{ t: 0, ph: "start", lh: "G", rh: "G" }, { t: 25, ph: "chamber", pel: [-1, 0], torso: -0.01, lh: [31, -7], rh: [15, -10] }, { t: 95, ph: "extend", pel: [4, 1], torso: 0.07, head: 0.1, lf: { heel: 0 }, rf: { heel: 1 }, lh: [54.5, -19.5], rh: [15, -10] }, { t: 120, ph: "impact", pel: [6, 1], torso: 0.09, head: 0.1, rf: { heel: 1 }, lh: [54.8, -19.2], rh: [15, -10] }, { t: 250, ph: "retract", lh: "G", rh: "G" }],
+        keys: [{ t: 0, ph: "start", lh: "G", rh: "G" }, { t: 25, ph: "chamber", pel: [-1, 0], torso: -0.01, lh: [31, -7], rh: [15, -10] }, { t: 95, ph: "extend", pel: [4, 1], torso: 0.07, head: 0.1, lf: { heel: 0 }, rf: { heel: 1 }, lh: [54.5, -19.5], rh: [10, -14] }, { t: 120, ph: "impact", pel: [6, 1], torso: 0.09, head: 0.1, rf: { heel: 1 }, lh: [54.8, -19.2], rh: [10, -14] }, { t: 250, ph: "retract", lh: "G", rh: "G" }],
       },
       cross: {
         arm: "rear",
         type: "straight",
         target: "head ~ y -150",
         ease: { chamber: "inOut", extend: "linear", impact: "out2", retract: "inOut" },
-        keys: [{ t: 0, ph: "start", lh: "G", rh: "G" }, { t: 70, ph: "chamber", pel: [-3, 1], torso: -0.05, head: -0.01, rf: { heel: -2 }, lh: [37, -11], rh: [13, -11] }, { t: 150, ph: "extend", pel: [7, 3], torso: 0.13, head: 0.16, lf: { heel: 0 }, rf: { heel: 9, dx: 1 }, lh: [19, -9], rh: [53.2, -21.5] }, { t: 180, ph: "impact", pel: [9, 3], torso: 0.15, head: 0.16, rf: { heel: 9, dx: 1 }, lh: [19, -9], rh: [53.4, -21] }, { t: 350, ph: "retract", lh: "G", rh: "G" }],
+        keys: [{ t: 0, ph: "start", lh: "G", rh: "G" }, { t: 70, ph: "chamber", pel: [-3, 1], torso: -0.05, head: -0.01, rf: { heel: -2 }, lh: [37, -11], rh: [13, -11] }, { t: 150, ph: "extend", pel: [7, 3], torso: 0.13, head: 0.16, lf: { heel: 0 }, rf: { heel: 9, dx: 1 }, lh: [14, -13], rh: [53.2, -21.5] }, { t: 180, ph: "impact", pel: [9, 3], torso: 0.15, head: 0.16, rf: { heel: 9, dx: 1 }, lh: [14, -13], rh: [53.4, -21] }, { t: 350, ph: "retract", lh: "G", rh: "G" }],
       },
+      // uppercuts load low: knees dip, the shoulder drops, the fist sinks to the belt with the elbow back by
+      // the hip; then the legs drive up with the elbow kept under the fist, finishing ~45 deg up-and-forward
+      // (the bag's side only feels the forward part of a fist)
       leadUppercut: {
         arm: "lead",
         type: "uppercut",
         target: "bag lower-middle, rising ~ y -135",
         windupSkip: 0.4,
-        ease: { chamber: "inOut", extend: "inOut", impact: "out2", retract: "inOut" },
-        keys: [{ t: 0, ph: "start", lh: "G", rh: "G" }, { t: 110, ph: "chamber", pel: [5, 12], torso: 0.16, head: 0.1, lf: { dx: 7 }, rf: { heel: 1 }, lh: [20, 20], rh: [15, -10] }, { t: 170, ph: "extend", pel: [11, 4], torso: 0.13, head: 0.04, lf: { dx: 7 }, rf: { heel: 4 }, lh: [33, 7], rh: [16, -10] }, { t: 225, ph: "extend", pel: [15, -2], torso: 0.08, head: -0.04, lf: { dx: 7 }, rf: { heel: 6 }, lh: [44, -5], rh: [16, -10] }, { t: 250, ph: "impact", pel: [15, -2], torso: 0.08, head: -0.04, lf: { dx: 7 }, rf: { heel: 6 }, lh: [46, -10], rh: [16, -10] }, { t: 430, ph: "retract", lh: "G", rh: "G" }],
+        ease: { chamber: "inOut", extend: "in15", impact: "out2", retract: "inOut" },
+        keys: [{ t: 0, ph: "start", lh: "G", rh: "G" }, { t: 110, ph: "chamber", pel: [3, 14], torso: 0.18, head: 0.1, lf: { dx: 7 }, rf: { heel: 1 }, lh: [8, 32], rh: [13, -13] }, { t: 170, ph: "extend", pel: [10, 5], torso: 0.14, head: 0.05, lf: { dx: 7 }, rf: { heel: 4 }, lh: [28, 14], rh: [12, -14] }, { t: 225, ph: "extend", pel: [15, -2], torso: 0.08, head: -0.04, lf: { dx: 7 }, rf: { heel: 6 }, lh: [45, -4], rh: [12, -14] }, { t: 250, ph: "impact", pel: [15, -2], torso: 0.08, head: -0.04, lf: { dx: 7 }, rf: { heel: 6 }, lh: [46, -10], rh: [12, -14] }, { t: 430, ph: "retract", lh: "G", rh: "G" }],
       },
       rearUppercut: {
         arm: "rear",
         type: "uppercut",
         target: "bag lower-middle, rising ~ y -135",
         windupSkip: 0.4,
-        ease: { chamber: "inOut", extend: "inOut", impact: "out2", retract: "inOut" },
-        keys: [{ t: 0, ph: "start", lh: "G", rh: "G" }, { t: 130, ph: "chamber", pel: [-1, 13], torso: 0.14, head: 0.08, lf: { dx: 6 }, rf: { heel: -3 }, lh: [30, -14], rh: [16, 22] }, { t: 200, ph: "extend", pel: [8, 6], torso: 0.16, head: 0.06, lf: { dx: 6 }, rf: { heel: 6, dx: 1 }, lh: [24, -12], rh: [32, 10] }, { t: 260, ph: "extend", pel: [15, -1], torso: 0.1, head: -0.02, lf: { dx: 6 }, rf: { heel: 12, dx: 2 }, lh: [20, -10], rh: [43, -5] }, { t: 290, ph: "impact", pel: [15, -1], torso: 0.1, head: -0.02, lf: { dx: 6 }, rf: { heel: 12, dx: 2 }, lh: [20, -10], rh: [45, -10] }, { t: 490, ph: "retract", lh: "G", rh: "G" }],
+        ease: { chamber: "inOut", extend: "in15", impact: "out2", retract: "inOut" },
+        keys: [{ t: 0, ph: "start", lh: "G", rh: "G" }, { t: 130, ph: "chamber", pel: [-2, 15], torso: 0.16, head: 0.08, lf: { dx: 6 }, rf: { heel: -3 }, lh: [26, -13], rh: [4, 32] }, { t: 200, ph: "extend", pel: [8, 6], torso: 0.16, head: 0.06, lf: { dx: 6 }, rf: { heel: 6, dx: 1 }, lh: [18, -13], rh: [26, 15] }, { t: 260, ph: "extend", pel: [15, -1], torso: 0.1, head: -0.02, lf: { dx: 6 }, rf: { heel: 12, dx: 2 }, lh: [16, -13], rh: [46, -3] }, { t: 290, ph: "impact", pel: [15, -1], torso: 0.1, head: -0.02, lf: { dx: 6 }, rf: { heel: 12, dx: 2 }, lh: [16, -13], rh: [47, -8] }, { t: 490, ph: "retract", lh: "G", rh: "G" }],
       },
+      // Haymakers are overhand whips, so the punching arm's keys are joint angles (la / ra: [upper arm,
+      // forearm] in degrees, 0 = toward the bag, 90 = down, 180 = back, 270 = up), not hand positions: the
+      // load draws the elbow back at shoulder height with the fist cocked behind the head (hips and shoulders
+      // turned away, weight on the rear foot); the hips turn first, the elbow comes up and over with the fist
+      // trailing it, then the forearm whips over and down onto the bag's upper third.
       leadHaymaker: {
         arm: "lead",
         type: "haymaker",
         target: "bag top part, coming down ~ y -160",
         windupSkip: 0.5,
-        ease: { chamber: "inOut", extend: "inOut", impact: "out2", retract: "inOut" },
-        keys: [{ t: 0, ph: "start", lh: "G", rh: "G" }, { t: 140, ph: "chamber", pel: [-4, 2], torso: -0.06, head: -0.02, rf: { heel: -3 }, lh: [-6, -17], rh: [15, -10] }, { t: 230, ph: "extend", pel: [2, 2], torso: 0.08, head: 0.06, rf: { heel: 3 }, lh: [20, -46], rh: [15, -10] }, { t: 330, ph: "extend", pel: [9, 5], torso: 0.2, head: 0.16, rf: { heel: 7 }, lh: [44, -30], rh: [16, -9] }, { t: 360, ph: "impact", pel: [10, 6], torso: 0.22, head: 0.17, rf: { heel: 7 }, lh: [47, -24], rh: [16, -9] }, { t: 470, ph: "retract", pel: [5, 3], torso: 0.12, head: 0.08, rf: { heel: 3 }, lh: [36, 0], rh: [15, -10] }, { t: 620, ph: "retract", lh: "G", rh: "G" }],
+        joint: true,
+        ease: { chamber: "inOut", extend: "in2", impact: "out2", retract: "inOut" },
+        keys: [{ t: 0, ph: "start", lh: "G", rh: "G" }, { t: 140, ph: "chamber", pel: [-6, 3], torso: -0.14, head: -0.05, rf: { heel: -4 }, lf: { heel: 2 }, la: [190, 290], rh: [14, -13] }, { t: 210, ph: "extend", pel: [0, 2], torso: 0.04, head: 0.05, rf: { heel: 3 }, la: [240, 320], rh: [12, -14] }, { t: 268, ph: "extend", pel: [6, 4], torso: 0.16, head: 0.13, rf: { heel: 6 }, la: [283, 352], rh: [11, -14] }, { t: 300, ph: "extend", pel: [9, 5], torso: 0.21, head: 0.16, rf: { heel: 7 }, la: [305, 372], rh: [11, -14] }, { t: 318, ph: "impact", pel: [10, 6], torso: 0.22, head: 0.17, rf: { heel: 7 }, la: [313, 381], rh: [11, -14] }, { t: 420, ph: "retract", pel: [5, 3], torso: 0.12, head: 0.08, rf: { heel: 3 }, lh: [36, 0], rh: [14, -12] }, { t: 570, ph: "retract", lh: "G", rh: "G" }],
       },
       rearHaymaker: {
         arm: "rear",
         type: "haymaker",
         target: "bag top part, coming down ~ y -160",
         windupSkip: 0.5,
-        ease: { chamber: "inOut", extend: "inOut", impact: "out2", retract: "inOut" },
-        keys: [{ t: 0, ph: "start", lh: "G", rh: "G" }, { t: 170, ph: "chamber", pel: [-6, 3], torso: -0.1, head: -0.04, rf: { heel: -4 }, lf: { heel: 2 }, lh: [40, -13], rh: [-13, -11] }, { t: 270, ph: "extend", pel: [1, 3], torso: 0.08, head: 0.08, rf: { heel: 6, dx: 1 }, lh: [30, -12], rh: [12, -47] }, { t: 380, ph: "extend", pel: [11, 7], torso: 0.26, head: 0.24, rf: { heel: 12, dx: 2 }, lh: [20, -10], rh: [41, -32] }, { t: 415, ph: "impact", pel: [12, 8], torso: 0.28, head: 0.25, rf: { heel: 12, dx: 2 }, lh: [20, -10], rh: [45, -24] }, { t: 540, ph: "retract", pel: [6, 5], torso: 0.16, head: 0.12, rf: { heel: 6, dx: 1 }, lh: [24, -10], rh: [34, 2] }, { t: 720, ph: "retract", lh: "G", rh: "G" }],
+        joint: true,
+        ease: { chamber: "inOut", extend: "in2", impact: "out2", retract: "inOut" },
+        keys: [{ t: 0, ph: "start", lh: "G", rh: "G" }, { t: 170, ph: "chamber", pel: [-9, 4], torso: -0.2, head: -0.08, rf: { heel: -4 }, lf: { heel: 3 }, lh: [40, -15], ra: [188, 292] }, { t: 255, ph: "extend", pel: [-1, 3], torso: 0.02, head: 0.04, rf: { heel: 4, dx: 1 }, lh: [30, -13], ra: [238, 318] }, { t: 320, ph: "extend", pel: [7, 6], torso: 0.18, head: 0.16, rf: { heel: 10, dx: 2 }, lh: [18, -12], ra: [282, 350] }, { t: 355, ph: "extend", pel: [11, 7], torso: 0.26, head: 0.23, rf: { heel: 12, dx: 2 }, lh: [16, -12], ra: [305, 372] }, { t: 375, ph: "impact", pel: [12, 8], torso: 0.28, head: 0.25, rf: { heel: 12, dx: 2 }, lh: [16, -12], ra: [313, 381] }, { t: 470, ph: "retract", pel: [6, 5], torso: 0.16, head: 0.12, rf: { heel: 6, dx: 1 }, lh: [20, -11], rh: [34, 2] }, { t: 650, ph: "retract", lh: "G", rh: "G" }],
       },
     },
     BY_TYPE: {
@@ -981,15 +994,15 @@
     },
     SHUFFLE: { stepLen: [8, 18], period: [240, 190], leadFirst: 0.55, rearFrom: 0.4, lift: [2.5, 1.5], pelvisLag: 0.12, bob: 1.2 },
   };
-  // Two adjustments to the design for the bag (arena.js): the bag's side only feels the forward part of
-  // a fist, so the uppercuts finish driving ~45 deg up-and-forward (the design's rear one was ~55), and
-  // the haymakers come down onto the bag's upper third instead of clipping its top corner.
-  {
-    const K = (m, i) => FPD.MOVES[m].keys[i];
-    K('leadUppercut', 3).lh = [45, -4];
-    K('rearUppercut', 3).rh = [46, -3]; K('rearUppercut', 4).rh = [47, -8];
-    K('leadHaymaker', 3).lh = [45, -19]; K('leadHaymaker', 4).lh = [47, -13];
-    K('rearHaymaker', 3).rh = [43, -21]; K('rearHaymaker', 4).rh = [46, -13];
+  // joint keys: degrees to radians, and the hand each one puts the fist at (the reach maths reads hands)
+  for (const name in FPD.MOVES) {
+    const M = FPD.MOVES[name];
+    if (!M.joint) continue;
+    const ak = M.arm === 'lead' ? 'la' : 'ra', hk = M.arm === 'lead' ? 'lh' : 'rh';
+    for (const k of M.keys) if (Array.isArray(k[ak])) {
+      k[ak] = [k[ak][0] * PI / 180, k[ak][1] * PI / 180];
+      const q = armFK(k[ak]); k[hk] = [q[2], q[3]];
+    }
   }
   const F_BLEND = 0.45;          // s to blend into / out of the stance
   const F_SCENE = 0.4;           // s scene crossfade outdoors <-> gym
@@ -1029,6 +1042,7 @@
     out2: u => { u = clamp(u, 0, 1); return 1 - (1 - u) * (1 - u); },
     out3: u => { u = clamp(u, 0, 1); return 1 - Math.pow(1 - u, 3); },
     in2: u => { u = clamp(u, 0, 1); return u * u; },
+    in15: u => { u = clamp(u, 0, 1); return u * Math.sqrt(u); },   // the fist still speeding up when it lands
   };
   let mode = 'walk', modeT = 0, fightW = 0, sceneMix = 0;
   let fBase = 0, fVel = 0, fLeanS = 0, fDuckS = 0, fTallS = 0;
@@ -1054,8 +1068,12 @@
   const wTx = new Float64Array(N), wTy = new Float64Array(N);   // the walk pose, kept for the step-in
 
   // ---- the motion design's pose maths (ported from its fightpose.js) ----
+  // A pose also carries each arm as joint angles, la / ra = [upper arm, forearm] (radians, stance frame:
+  // 0 = toward the bag, PI/2 = down), and lj / rj: that arm is driven by its angles (a swing, like the
+  // haymaker's whip) rather than by its hand with the elbow below it (the guard, straights, uppercuts).
   const fpClone = P => ({ pel: P.pel.slice(), torso: P.torso, head: P.head,
-    lf: Object.assign({}, P.lf), rf: Object.assign({}, P.rf), lh: P.lh.slice(), rh: P.rh.slice() });
+    lf: Object.assign({}, P.lf), rf: Object.assign({}, P.rf), lh: P.lh.slice(), rh: P.rh.slice(),
+    la: P.la ? P.la.slice() : armAng(P.lh, 1), ra: P.ra ? P.ra.slice() : armAng(P.rh, 1), lj: !!P.lj, rj: !!P.rj });
   function fpAdd(P, D, k) {
     if (!D || !k) return P;
     if (D.pel) { P.pel[0] += D.pel[0] * k; P.pel[1] += D.pel[1] * k; }
@@ -1068,10 +1086,56 @@
     }
     return P;
   }
-  const fpCH = P => [P.pel[0], P.pel[1], P.torso, P.head, P.lf.x, P.lf.heel, P.lf.lift, P.rf.x, P.rf.heel, P.rf.lift,
-    P.lh[0], P.lh[1], P.rh[0], P.rh[1]];
+  const fpCH = P => {
+    const la = P.la || armAng(P.lh, 1), ra = P.ra || armAng(P.rh, 1);
+    return [P.pel[0], P.pel[1], P.torso, P.head, P.lf.x, P.lf.heel, P.lf.lift, P.rf.x, P.rf.heel, P.rf.lift,
+      P.lh[0], P.lh[1], P.rh[0], P.rh[1], la[0], la[1], ra[0], ra[1]];
+  };
   const fpUNCH = v => ({ pel: [v[0], v[1]], torso: v[2], head: v[3], lf: { x: v[4], heel: v[5], lift: v[6] },
-    rf: { x: v[7], heel: v[8], lift: v[9] }, lh: [v[10], v[11]], rh: [v[12], v[13]] });
+    rf: { x: v[7], heel: v[8], lift: v[9] }, lh: [v[10], v[11]], rh: [v[12], v[13]],
+    la: [v[14], v[15]], ra: [v[16], v[17]], lj: false, rj: false });
+  const CH_ANG = 14;             // channels from here on are angles (lead upper, lead fore, rear upper, rear fore)
+  // the turn from angle a0 to a1 the short way round; an upper arm swinging close to half a turn goes down
+  // past his side, not up over his head
+  function angTurn(a1, a0, upper) {
+    let d = a1 - a0;
+    d -= TAU * Math.round(d / TAU);
+    if (upper && Math.abs(d) > 0.8 * PI) {
+      const lo = Math.min(a0, a0 + d), hi = Math.max(a0, a0 + d), down = PI / 2;
+      if (down + TAU * Math.ceil((lo - down) / TAU) > hi) d -= sgn(d) * TAU;
+    }
+    return d;
+  }
+  const isUpperCh = c => c === CH_ANG || c === CH_ANG + 2;
+  // mix two channel vectors, the angles the short way round
+  const fpMix = (a, b, k) => a.map((x, c) => x + (c < CH_ANG ? b[c] - x : angTurn(b[c], x, isUpperCh(c))) * k);
+  const angOf = q => [Math.atan2(q[1], q[0]), Math.atan2(q[3] - q[1], q[2] - q[0])];
+  // an arm as angles from its hand (elbow below the shoulder->hand line: side 1, above: -1), and back
+  function armAng(h, side) { return angOf(fpArmIK(h[0], h[1], side || 1)); }
+  function armFK(a) {
+    const ex = Math.cos(a[0]) * LEN.upper, ey = Math.sin(a[0]) * LEN.upper;
+    return [ex, ey, ex + Math.cos(a[1]) * LEN.fore, ey + Math.sin(a[1]) * LEN.fore];
+  }
+  // a hand at (hx, hy) with the elbow on whichever side keeps the upper arm nearest the angle phi
+  function ikNear(hx_, hy_, phi) {
+    const A = fpArmIK(hx_, hy_, 1), B = fpArmIK(hx_, hy_, -1);
+    const dA = Math.abs(angTurn(Math.atan2(A[1], A[0]), phi, false)), dB = Math.abs(angTurn(Math.atan2(B[1], B[0]), phi, false));
+    return dB < dA ? B : A;
+  }
+  // both arms from their hands, elbows down (a pose built from hand positions)
+  function armSync(P) { P.la = armAng(P.lh, 1); P.ra = armAng(P.rh, 1); P.lj = false; P.rj = false; return P; }
+  // after mixing: an arm driven by its angles gets its hand from them, the others their angles from the hand
+  function fpArms(P, jl, jr) {
+    for (const [hk, ak, jf, j] of [['lh', 'la', 'lj', jl], ['rh', 'ra', 'rj', jr]]) {
+      if (j) {
+        const q = armFK(P[ak]), h = [q[2], q[3]], hc = fpClampHand(h);
+        if (hc !== h) { const r = ikNear(hc[0], hc[1], P[ak][0]); P[ak] = angOf(r); P[hk] = [r[2], r[3]]; }
+        else P[hk] = h;
+      } else { P[hk] = fpClampHand(P[hk]); P[ak] = armAng(P[hk], 1); }
+      P[jf] = !!j;
+    }
+    return P;
+  }
   const fpFwd = p => 0.7 + 0.3 * clamp(p, 0.25, 1);    // forward travel (the reach) shrinks less with power...
   const fpBodyK = p => 0.4 + 0.6 * clamp(p, 0.25, 1);  // ...than dips, heel pivot and head
   // skip: how much of the chamber is already done (a held wind-up, or the live preview of this very punch)
@@ -1081,7 +1145,7 @@
       case 'chamber': return (0.6 + 0.4 * p) * (1 - clamp(skip || 0, 0, 0.92));
       case 'extend': return (EXT_K[type] || 1) / powK(p);   // harder = faster out (~1.6x quicker than a lazy one)...
       case 'impact': return 0.4 + 0.6 * p;     // ...sits in longer...
-      case 'retract': return 0.85 + 0.15 * p;  // ...and takes longer to recover
+      case 'retract': return 0.62 + 0.13 * p;  // ...and snaps back (as fast as it went out), a little slower after a big one
       default: return 1;
     }
   }
@@ -1105,7 +1169,7 @@
       P.lf.heel += up * 0.6; P.rf.heel += up;
     }
     P.lf.heel = Math.max(0, P.lf.heel); P.rf.heel = Math.max(0, P.rf.heel);
-    return P;
+    return armSync(P);
   }
   function fpChamber(G, arm, w) {
     const P = fpClone(G), C = FPD.CHAMBER[arm], k = smooth(w), G0 = FPD.GUARD;
@@ -1113,7 +1177,7 @@
     P.lh = [lerp(G.lh[0], C.lh[0] + (G.lh[0] - G0.lh[0]), k), lerp(G.lh[1], C.lh[1] + (G.lh[1] - G0.lh[1]), k)];
     P.rh = [lerp(G.rh[0], C.rh[0] + (G.rh[0] - G0.rh[0]), k), lerp(G.rh[1], C.rh[1] + (G.rh[1] - G0.rh[1]), k)];
     P.lf.heel = Math.max(0, P.lf.heel); P.rf.heel = Math.max(0, P.rf.heel);
-    return P;
+    return armSync(P);
   }
   function fpTimeline(M, power, skip) {
     const out = [];
@@ -1144,11 +1208,32 @@
       P.lh = [lerp(G.lh[0], P.lh[0], c), lerp(G.lh[1], P.lh[1], c)];
       P.rh = [lerp(G.rh[0], P.rh[0], c), lerp(G.rh[1], P.rh[1], c)];
       if (M && M.type === 'straight' && windup > 0) {
-        const v = fpCH(P), vc = fpCH(fpChamber(G, M.arm, 1)), w = clamp(windup, 0, 1);
-        Object.assign(P, fpUNCH(v.map((x, i) => lerp(x, vc[i], w))));
+        const v = fpCH(armSync(P)), vc = fpCH(fpChamber(G, M.arm, 1)), w = clamp(windup, 0, 1);
+        Object.assign(P, fpUNCH(fpMix(v, vc, w)));
       }
     }
     P.lf.heel = Math.max(0, P.lf.heel); P.rf.heel = Math.max(0, P.rf.heel);
+    armSync(P);
+    if (M && M.joint) {
+      // the punching arm by its joint angles (a key without them, the guard's: elbow down)
+      const hk = M.arm === 'lead' ? 'lh' : 'rh', ak = M.arm === 'lead' ? 'la' : 'ra';
+      if (Array.isArray(k[ak])) {
+        let a = k[ak].slice();
+        if (k.ph === 'chamber') {
+          // a weaker punch loads less: the arm turns only part of the way back from the guard
+          const c = 0.55 + 0.45 * clamp(power, 0.25, 1), g = armAng(G[hk], 1);
+          a = [g[0] + angTurn(a[0], g[0], true) * c, g[1] + angTurn(a[1], g[1], false) * c];
+        }
+        if (ah && ah.hand) {
+          // reach adjust: the fist moved along, the arm solved again with its elbow on the same side
+          const q = armFK(a);
+          a = angOf(ikNear(q[2] + ah.hand, q[3], a[0]));
+        }
+        P[ak] = a;
+        const q = armFK(a); P[hk] = [q[2], q[3]];
+      }
+      P[M.arm === 'lead' ? 'lj' : 'rj'] = true;
+    }
     return P;
   }
   function fpClampHand(h) {
@@ -1158,9 +1243,12 @@
   // a move tMs after it started: S = the pose it started from, G = the live guard it works on
   function fpSample(M, tMs, power, windup, G, S, TL, adj) {
     const V = TL.map((e, i) => fpCH(fpKeyPose(S, G, e.k, power, windup, i === 0, M, adj || null)));
+    for (let i = 1; i < V.length; i++) for (let c = CH_ANG; c < CH_ANG + 4; c++) V[i][c] = V[i - 1][c] + angTurn(V[i][c], V[i - 1][c], isUpperCh(c));
     const T = TL.map(e => e.ts), n = TL.length, end = T[n - 1];
-    if (tMs >= end) return { pose: fpUNCH(V[n - 1]), phase: 'done', u: 1 };
-    if (tMs <= 0) return { pose: fpUNCH(V[0]), phase: TL[1].k.ph, u: 0 };
+    // an arm is driven by its angles if this move swings it, or it was still swinging when the move began
+    const jl = !!S.lj || (!!M.joint && M.arm === 'lead'), jr = !!S.rj || (!!M.joint && M.arm === 'rear');
+    if (tMs >= end) return { pose: fpArms(fpUNCH(V[n - 1]), false, false), phase: 'done', u: 1 };
+    if (tMs <= 0) return { pose: fpArms(fpUNCH(V[0]), jl, jr), phase: TL[1].k.ph, u: 0 };
     let i = 1; while (T[i] < tMs) i++;
     const ph = TL[i].k.ph;
     let a = i - 1; while (a > 0 && TL[a].k.ph === ph) a--;      // the phase runs from key a...
@@ -1182,9 +1270,7 @@
       const h00 = 2 * w3 - 3 * w2 + 1, h10 = w3 - 2 * w2 + w, h01 = -2 * w3 + 3 * w2, h11 = w3 - w2;
       out = V[s - 1].map((p0, c) => h00 * p0 + h10 * h * m0[c] + h01 * V[s][c] + h11 * h * m1[c]);
     }
-    const P = fpUNCH(out);
-    P.lh = fpClampHand(P.lh); P.rh = fpClampHand(P.rh);
-    return { pose: P, phase: ph, u };
+    return { pose: fpArms(fpUNCH(out), jl, jr), phase: ph, u };
   }
   // one step-drag cycle u = 0..1, dir +1 toward the bag (lead foot first, the rear drags after), -1
   // away (rear foot first); feet and hips relative to where the cycle started
@@ -1200,12 +1286,12 @@
     P.pel[1] += S.bob * Math.sin(PI * u);
     return P;
   }
-  // elbow below the shoulder->hand line (his frame, y down); returns [elbow x, y, hand x, y]
-  function fpArmIK(hx_, hy_) {
+  // elbow below the shoulder->hand line (his frame, y down), or above it for side -1; returns [elbow x, y, hand x, y]
+  function fpArmIK(hx_, hy_, side) {
     let d = Math.hypot(hx_, hy_) || 1e-6;
     const ux = hx_ / d, uy = hy_ / d;
     d = clamp(d, HAND_MIN, REACH_SAFE);
-    const a = Math.acos(clamp((LEN.upper * LEN.upper + d * d - LEN.fore * LEN.fore) / (2 * LEN.upper * d), -1, 1));
+    const a = (side < 0 ? -1 : 1) * Math.acos(clamp((LEN.upper * LEN.upper + d * d - LEN.fore * LEN.fore) / (2 * LEN.upper * d), -1, 1));
     const c = Math.cos(a), s = Math.sin(a);
     return [(ux * c - uy * s) * LEN.upper, (ux * s + uy * c) * LEN.upper, ux * d, uy * d];
   }
@@ -1428,7 +1514,7 @@
     if (!bagG) return;
     const y = py[NECK] - 16, x0 = bagFaceX(bagG, y), x1 = bagFaceX(bagGP || bagG, y);
     bagComing += (-(x0 - x1) / DT * face - bagComing) * Math.min(1, dt * 10);
-    if (stepped < 3 || shuf.dir || pstep || stag || punQ || (cur && cur.phase !== 'retract') || fLeanS > 0.3 || chamberS > 0.25) return;
+    if (stepped < 3 || shuf.dir || pstep || stag || punQ || (cur && cur.phase !== 'retract') || fLeanS > 0.3 || chamberS > 0.25 || preK > 0.25) return;
     // the bag swinging home at him and about to be inside his range, or, once the flurry is over, him
     // left jammed up closer than he'd stand to it
     const soon = gNeckX === null ? FPD.BAG.dist : (bagFaceAt(y, 0.3) - gNeckX) * face;
@@ -1466,17 +1552,23 @@
       if (cur.t >= cur.end) cur = null;
     }
     if (punQ && (!cur || cur.phase === 'retract') && !stag) { const r = punQ; punQ = null; startPunch(r); }
-    // arm springs: guard x2; the punching arm kp 2200 / kd 90 / feed-forward 2600 while it throws
+    // arm springs: guard x2; an arm winding up follows the stick back hard and fast; the punching arm
+    // kp 2600 / kd 96 / feed-forward 3200 while it throws and snaps back nearly as hard, and the other
+    // hand is pulled back to the chin with it (hikite)
     for (const i of [EA, HA, EB, HB]) { fKp[i] = 900; fKd[i] = 64; fVl[i] = 1400; }
     fBusy = 0;
+    if ((!cur || cur.phase === 'retract') && (chamberS > 0.02 || preK > 0.02) && !stag) {
+      for (const i of ARMS[nextArm]) { fKp[i] = 1800; fKd[i] = 82; fVl[i] = 2400; }
+    }
     if (cur) {
       const ph = cur.phase, hard = ph === 'extend' || ph === 'impact';
       fBusy = ph === 'retract' ? 1 - smooth(cur.u) : 1;
       for (const i of ARMS[cur.arm]) {
-        fKp[i] = hard ? 2200 : ph === 'chamber' ? 1500 : 1100;
-        fKd[i] = hard ? 90 : ph === 'chamber' ? 74 : 64;
-        fVl[i] = hard ? 2600 : 1800;
+        fKp[i] = hard ? 2600 : ph === 'chamber' ? 1900 : 1500;
+        fKd[i] = hard ? 96 : ph === 'chamber' ? 84 : 76;
+        fVl[i] = hard ? 3200 : ph === 'chamber' ? 2400 : 2000;
       }
+      if (hard) for (const i of ARMS[cur.arm === 'lead' ? 'rear' : 'lead']) { fKp[i] = 1500; fKd[i] = 76; fVl[i] = 2000; }
     }
   }
 
@@ -1512,13 +1604,15 @@
     // live wind-up of the next arm: follows the stick back quickly and lets go slowly (the throw is a
     // swing through the middle, so the fist stays cocked until the punch fires)
     const ch = input.fch;
-    chamberS = ch > chamberS ? approach(chamberS, ch, dt * 9) : approach(chamberS, ch, dt * 2.6);
+    chamberS = ch > chamberS ? approach(chamberS, ch, dt * 16) : approach(chamberS, ch, dt * 2.6);
     // the stick going down (up) while wound up loads an uppercut (haymaker): shown at once, and held for the
-    // throw, which comes back through the middle on its way forward
-    const ay = input.fay, want = Math.abs(ay) > 0.3 && chamberS > 0.15 ? (ay < 0 ? 'uppercut' : 'haymaker') : null;
+    // throw, which comes back through the middle on its way forward. Once loaded, it stays loaded for as
+    // long as the stick stays in that corner (the pull back fades there: it is up or down, not back).
+    const ay = input.fay, side = ay < 0 ? 'uppercut' : 'haymaker', held = preT === side && preK > 0.2;
+    const want = Math.abs(ay) > 0.3 && (chamberS > 0.15 || held) ? side : null;
     if (want && want !== preT && (!preT || preK < 0.5 || Math.abs(ay) > 0.45)) { preT = want; preK = 0; }
     if (preT) {
-      const k = want === preT ? Math.min(1, Math.abs(ay) / 0.45) * smooth(chamberS) : 0;
+      const k = want === preT ? Math.min(1, Math.abs(ay) / 0.45) * Math.max(smooth(chamberS), held ? preK : 0) : 0;
       preK = k > preK ? approach(preK, k, dt * 30) : Math.max(k, preK - dt * 3);
       if (preK <= 0) preT = null;
     }
@@ -1580,10 +1674,12 @@
     const over = P.pel[0] + Math.sin(P.torso) * LEN.torso + Math.sin(P.head) * LEN.neck + 11 - (surf - 2);
     if (over > 0) { const d = over / (LEN.torso + LEN.neck); P.torso -= d; P.head -= d; }
     const room = surf - (P.pel[0] + Math.sin(P.torso) * LEN.torso) - F_HIT_R - 1;
-    for (const hk of ['lh', 'rh']) if (P[hk][0] > room) P[hk][0] = Math.max(room, 6);
-    return P;
+    let moved = false;
+    for (const hk of ['lh', 'rh']) if (P[hk][0] > room) { P[hk][0] = Math.max(room, 6); moved = true; }
+    return moved ? armSync(P) : P;
   }
 
+  const BODY_LEAD_MS = 26;
   // The fight pose of this step (stance frame)
   function fightPose() {
     const G = fpGuard(fLeanS, fTallS - fDuckS, simTime, 1 - 0.85 * fBusy);
@@ -1593,17 +1689,21 @@
     gNeckX = fBase + face * (B.pel[0] + Math.sin(B.torso) * LEN.torso);   // the guard's shoulders (punches start from here)
     // live wind-up of the next arm while the other one isn't on its way out; the stick going down
     // previews an uppercut's load (hand dropped, knees dipped), going up a haymaker's (cocked overhead)
-    if (chamberS > 0.001 && (!cur || cur.phase === 'retract') && !stag) {
+    if ((chamberS > 0.001 || (preT && preK > 0)) && (!cur || cur.phase === 'retract') && !stag) {
       const B0 = B;
       B = fpChamber(B0, nextArm, chamberS);
       if (preT && preK > 0) {
-        const pv = moveOf(preT, nextArm), hk = nextArm === 'lead' ? 'lh' : 'rh';
+        const pv = moveOf(preT, nextArm), lead = nextArm === 'lead', hk = lead ? 'lh' : 'rh';
         const key = pv.keys[1], K = fpKeyPose(B0, B0, key, 1, 0, false, pv, null);
         const vB = fpCH(B), vK = fpCH(K), kb = 0.75 * preK;
         // the body leans into the load less than the hand does (it is still the guard until the throw)
-        const P_ = fpUNCH(vB.map((x, i) => lerp(x, vK[i], kb)));
-        if (Array.isArray(key[hk])) P_[hk] = lerp2(B[hk], key[hk], preK);
-        B = P_;
+        const P_ = fpUNCH(fpMix(vB, vK, kb));
+        if (pv.joint) {
+          // a haymaker's load: the arm turns back into it (elbow back, fist cocked behind the head)
+          const vA = fpMix(vB, vK, preK), c = lead ? CH_ANG : CH_ANG + 2;
+          P_[lead ? 'la' : 'ra'] = [vA[c], vA[c + 1]];
+        } else if (Array.isArray(key[hk])) P_[hk] = lerp2(B[hk], key[hk], preK);
+        B = fpArms(P_, pv.joint && lead, pv.joint && !lead);
       }
     }
     let P = B;
@@ -1612,7 +1712,7 @@
       // heads back to the guard as it would have without the bump)
       const s = fpSample(FPD.STAGGER, stag.t * 1000, 1, 0, B, stag.S, stag.TL, 0);
       const vS = fpCH(stag.S), vB = fpCH(B), vT = fpCH(s.pose), r = smooth(stag.t / 0.07);
-      P = fpUNCH(vT.map((x, i) => lerp(lerp(vS[i], vB[i], r), x, stag.k)));
+      P = fpArms(fpUNCH(fpMix(fpMix(vS, vB, r), vT, stag.k)), s.pose.lj, s.pose.rj);
       for (const L of [FPD.STAGGER.stepLift, FPD.STAGGER.dragLift]) {
         if (!L) continue;
         const u = (stag.t * 1000 - L.from) / (L.to - L.from);
@@ -1621,8 +1721,17 @@
     } else if (cur) {
       const s = fpSample(cur.M, cur.t * 1000, cur.p, cur.w, B, cur.S, cur.TL, cur.adj);
       P = s.pose;
+      // the hips lead and the fist arrives last: the body runs a little ahead of the arms (eased in, so
+      // the start doesn't jump), which also makes up for the hips' heavier springs lagging the arms'
+      const lead = BODY_LEAD_MS * smooth(cur.t / 0.05);
+      if (lead > 0.5) {
+        const b = fpSample(cur.M, cur.t * 1000 + lead, cur.p, cur.w, B, cur.S, cur.TL, cur.adj).pose;
+        P.pel = b.pel; P.torso = b.torso; P.head = b.head; P.lf = b.lf; P.rf = b.rf;
+      }
       cur.phase = s.phase === 'done' ? 'retract' : s.phase;
       cur.u = s.u;
+      // the swing through the air (with sound on): louder and brighter the harder it's thrown
+      if (cur.phase === 'extend' && !cur.whoosh) { cur.whoosh = true; if (cur.p >= 0.4) aCall('whoosh', cur.p); }
     }
     lastPose = P;
     return P;
@@ -1642,9 +1751,11 @@
     fTx[NECK] = nx; fTy[NECK] = ny;
     fTx[HEAD] = nx + f * Math.sin(P.head) * LEN.neck; fTy[HEAD] = ny - Math.cos(P.head) * LEN.neck;
     for (const arm of ['lead', 'rear']) {
-      const [e, h] = ARMS[arm];
+      const [e, h] = ARMS[arm], joint = arm === 'lead' ? P.lj : P.rj, phi = (arm === 'lead' ? P.la : P.ra)[0];
       let rx = arm === 'lead' ? P.lh[0] : P.rh[0], ry = arm === 'lead' ? P.lh[1] : P.rh[1];
+      let ik = joint ? armFK(arm === 'lead' ? P.la : P.ra) : null;
       if (cur && cur.arm === arm && cur.hold) {
+        ik = null;
         // a fist that met the bag stays there through the impact (driving on through it a little for a
         // power punch), then comes back along the move's own retract (its path shifted by where the
         // fist really stopped, the shift fading out)
@@ -1658,14 +1769,14 @@
           rx += cur.holdOff[0] * k; ry += cur.holdOff[1] * k;
         }
       }
-      const ik = fpArmIK(rx, ry);
+      if (!ik) ik = joint ? ikNear(rx, ry, phi) : fpArmIK(rx, ry);
       fTx[e] = nx + f * ik[0]; fTy[e] = ny + ik[1];
       fTx[h] = nx + f * ik[2]; fTy[h] = ny + ik[3];
       // the arm hangs from the shoulder he really has: a hand target out of its reach would drag the whole
       // body after it (a lunge on every punch that misses, and a reach nobody can plan a punch with)
       const dxn = fTx[h] - px[NECK], dyn = fTy[h] - py[NECK], dn = Math.hypot(dxn, dyn);
       if (dn > REACH_SAFE) {
-        const k2 = fpArmIK(f * dxn, dyn);
+        const k2 = joint ? ikNear(f * dxn, dyn, Math.atan2(ik[1], ik[0])) : fpArmIK(f * dxn, dyn);
         fTx[e] = px[NECK] + f * k2[0]; fTy[e] = py[NECK] + k2[1];
         fTx[h] = px[NECK] + f * k2[2]; fTy[h] = py[NECK] + k2[3];
       }
@@ -1909,9 +2020,20 @@
     };
   }
 
+  // the last few steps of each fist (world x, y pairs), for the smear a fast punch leaves behind it
+  const FIST_N = 8, fistHist = { [HA]: [], [HB]: [] };
+  function recordFists(on) {
+    for (const h of [HA, HB]) {
+      const q = fistHist[h];
+      if (!on) { q.length = 0; continue; }
+      q.push(px[h], py[h]);
+      if (q.length > FIST_N * 2) q.splice(0, 2);
+    }
+  }
   function step(dt) {
     // hit-stop: the whole sim (bag included) holds still for a beat after a landed punch
     if (hitStop > 0) { hitStop = Math.max(0, hitStop - dt); return; }
+    recordFists(fightW > 0 && phase === 'up');
     simTime += dt;
     phaseT += dt;
     updateMode(dt);
@@ -2451,7 +2573,7 @@
     // torso
     seg([PELV, NECK], 16, near);
     // the lead glove (far arm) sits in front of the body, behind the head
-    if (gloves > 0) drawGlove(X, Y, EB, HB, scale, true, gloves);
+    if (gloves > 0) { drawSmear(HB, scale, groundY, true, gloves); drawGlove(X, Y, EB, HB, scale, true, gloves); }
     // scarf (accent)
     ctx.strokeStyle = ACCENT; ctx.lineWidth = 5 * scale;
     ctx.beginPath();
@@ -2474,7 +2596,36 @@
     seg([PELV, KA, AA], 10, near);
     seg([AA, TA], 6.5, ACCENT);
     seg([NECK, EA, HA], 7.5, near);
-    if (gloves > 0) drawGlove(X, Y, EA, HA, scale, false, gloves);
+    if (gloves > 0) { drawSmear(HA, scale, groundY, false, gloves); drawGlove(X, Y, EA, HA, scale, false, gloves); }
+  }
+
+  // A fist moving fast leaves a short smear along the path it just took: widest and strongest right
+  // behind the glove, fading back along the swing (a curve for a haymaker, a line for a straight).
+  function drawSmear(h, scale, groundY, isFar, alpha) {
+    const q = fistHist[h], n = q.length / 2;
+    if (n < 4 || reduceMotion()) return;
+    const sp = Math.hypot(q[2 * n - 2] - q[2 * n - 6], q[2 * n - 1] - q[2 * n - 5]) / (2 * DT);
+    const k = clamp((sp - 500) / 900, 0, 1) * alpha;
+    if (k <= 0.02) return;
+    const sx = i => (q[2 * i] - camX) * scale + W / 2, sy = i => groundY + q[2 * i + 1] * scale;
+    ctx.save();
+    ctx.lineCap = 'round';
+    const rgb = isFar ? '142,22,34' : '207,34,51';
+    for (let i = 1; i < n; i++) {
+      const u = i / (n - 1);
+      ctx.strokeStyle = `rgba(${rgb},${(0.32 * u * u * k).toFixed(3)})`;
+      ctx.lineWidth = (3 + 12 * u) * scale;
+      ctx.beginPath(); ctx.moveTo(sx(i - 1), sy(i - 1)); ctx.lineTo(sx(i), sy(i)); ctx.stroke();
+    }
+    // a bright core streak on the fastest ones
+    if (sp > 1100) {
+      ctx.strokeStyle = `rgba(255,255,255,${(0.22 * k).toFixed(3)})`;
+      ctx.lineWidth = 2 * scale;
+      ctx.beginPath(); ctx.moveTo(sx(Math.floor(n / 3)), sy(Math.floor(n / 3)));
+      for (let i = Math.floor(n / 3) + 1; i < n; i++) ctx.lineTo(sx(i), sy(i));
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // A boxing glove on the hand, along the forearm: padded fist (about the size of his face, as real

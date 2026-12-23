@@ -657,6 +657,24 @@
     } catch (e) { /* never throw from sound */ }
   }
 
+  // a fist swung hard through the air: band-passed noise sweeping down, louder and brighter with power
+  function soundWhoosh(power) {
+    try {
+      if (!soundReady()) return;
+      const p = clamp(power, 0, 1), t = actx.currentTime + 0.003, dur = 0.09 + 0.08 * p;
+      const n = actx.createBufferSource(), bp = actx.createBiquadFilter(), g = actx.createGain();
+      n.buffer = noiseBuf;
+      bp.type = 'bandpass'; bp.Q.value = 1.4;
+      bp.frequency.setValueAtTime(1400 + 1800 * p, t);
+      bp.frequency.exponentialRampToValueAtTime(380 + 220 * p, t + dur);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.05 + 0.16 * p, t + dur * 0.45);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      n.connect(bp); bp.connect(g); g.connect(master);
+      n.start(t, Math.random() * 0.4); n.stop(t + dur + 0.02);
+    } catch (e) { /* never throw from sound */ }
+  }
+
   function soundChain(power) {
     try {
       if (!soundReady()) return;
@@ -1439,6 +1457,7 @@
     BAG, enter, exit, isActive: () => active, step, contact,
     drawBackground, drawBag, drawFx, state, enableSound,
     disableSound() { soundWanted = false; },
+    whoosh(power) { soundWhoosh(Number(power) || 0); },
   };
   Object.defineProperty(Arena, 'soundOn', {
     enumerable: true,
