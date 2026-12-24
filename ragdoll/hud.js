@@ -79,14 +79,78 @@
   // White text with a soft offset shadow (v1 style).
   function shadowText(ctx, text, x, y, color, sh) {
     ctx.fillStyle = sh || 'rgba(10,30,50,0.35)';
-    ctx.fillText(text, x + 1.5, y + 2);
+    fT(ctx, text, x + 1.5, y + 2);
     ctx.fillStyle = color || '#ffffff';
-    ctx.fillText(text, x, y);
+    fT(ctx, text, x, y);
+  }
+
+  // ---------- text, cached (performance only: the same pixels) ----------
+  // Switching ctx.font and laying out glyph runs are this HUD's main cost on slow devices, so fonts are only
+  // recorded (setF), widths come from a cache (mW) and strings are drawn from per-string sprites (fT); the real
+  // font is set only to measure or render a string the first time it is seen. hSave / hRestore keep the recorded
+  // font in step with ctx.save() / ctx.restore().
+  let wantFont = '10px sans-serif';
+  const fontStack = [], normOf = new Map(), widthOf = new Map(), spriteOf = new Map();
+  let spritePx = 0;                     // device pixels held by the text sprites (bounded)
+  let canSprite = typeof document !== 'undefined' && !!document.createElement;
+  function setF(ctx, f) { wantFont = f; }
+  function hSave(ctx) { fontStack.push(wantFont); ctx.save(); }
+  function hRestore(ctx) { if (fontStack.length) wantFont = fontStack.pop(); ctx.restore(); }
+  function realFont(ctx) {
+    const n = normOf.get(wantFont);
+    if (n !== undefined && ctx.font === n) return;
+    ctx.font = wantFont;
+    if (normOf.size > 200) normOf.clear();
+    normOf.set(wantFont, ctx.font);
+  }
+  function mW(ctx, text) {
+    const k = wantFont + '\u0001' + text;
+    let w = widthOf.get(k);
+    if (w === undefined) {
+      realFont(ctx); w = ctx.measureText(text).width;
+      if (widthOf.size > 1500) widthOf.clear();
+      widthOf.set(k, w);
+    }
+    return w;
+  }
+  function fT(ctx, text, x, y, maxW) {
+    text = String(text);
+    let m = null;
+    try { m = canSprite && ctx.getTransform ? ctx.getTransform() : null; } catch (e) { m = null; }
+    const fill = ctx.fillStyle;
+    if (!m || m.b !== 0 || m.c !== 0 || !(m.a > 0) || m.a !== m.d || typeof fill !== 'string' || ctx.shadowBlur > 0) {
+      realFont(ctx);
+      if (maxW === undefined) ctx.fillText(text, x, y); else ctx.fillText(text, x, y, maxW);
+      return;
+    }
+    const a = m.a, align = ctx.textAlign, base = ctx.textBaseline;
+    const key = wantFont + '|' + fill + '|' + align + '|' + base + '|' + a + '|' + (maxW === undefined ? '' : maxW) + '|' + text;
+    let sp = spriteOf.get(key);
+    if (!sp) {
+      const fm = /([0-9.]+)px/.exec(wantFont), fs = fm ? +fm[1] : 16;
+      let tw = mW(ctx, text);
+      if (maxW !== undefined && tw > maxW) tw = maxW;
+      const pad = Math.ceil(fs * 0.35) + 2, wC = Math.ceil(tw) + 2 * pad, hC = Math.ceil(fs * 2) + 2 * pad;
+      const ax = align === 'center' ? wC / 2 : (align === 'right' || align === 'end') ? wC - pad : pad;
+      const ay = base === 'top' || base === 'hanging' ? pad : base === 'middle' ? hC / 2 : (base === 'bottom' || base === 'ideographic') ? hC - pad : pad + fs * 1.25;
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.ceil(wC * a)); cv.height = Math.max(1, Math.ceil(hC * a));
+      const g = cv.getContext('2d');
+      g.setTransform(a, 0, 0, a, 0, 0);
+      g.font = wantFont; g.fillStyle = fill; g.textAlign = align; g.textBaseline = base;
+      if (maxW === undefined) g.fillText(text, ax, ay); else g.fillText(text, ax, ay, maxW);
+      sp = { cv, ax, ay, w: cv.width / a, h: cv.height / a };
+      if (spriteOf.size > 400 || spritePx > 3e6) { spriteOf.clear(); spritePx = 0; }
+      spriteOf.set(key, sp); spritePx += cv.width * cv.height;
+    }
+    // on the device-pixel grid: unscaled sprite blits stay sharp and cheap
+    const dx = Math.round((x - sp.ax) * a + m.e), dy = Math.round((y - sp.ay) * a + m.f);
+    ctx.drawImage(sp.cv, (dx - m.e) / a, (dy - m.f) / a, sp.w, sp.h);
   }
 
   // Pick the longest candidate that fits in maxW with the current font.
   function fit(ctx, candidates, maxW) {
-    for (const c of candidates) if (ctx.measureText(c).width <= maxW) return c;
+    for (const c of candidates) if (mW(ctx, c) <= maxW) return c;
     return candidates[candidates.length - 1];
   }
 
@@ -215,19 +279,19 @@
     const big = clamp(w * 0.075, 24, 52);
     const small = clamp(big * 0.36, 12, 18);
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    ctx.font = `800 ${big}px ${FONT}`;
-    const lw = ctx.measureText(label).width;
-    ctx.font = `600 ${small}px ${FONT}`;
+    setF(ctx, `800 ${big}px ${FONT}`);
+    const lw = mW(ctx, label);
+    setF(ctx, `600 ${small}px ${FONT}`);
     if (Array.isArray(sub)) sub = fit(ctx, sub, w - 2 * L.pad - 6);
-    const sw = ctx.measureText(sub).width;
+    const sw = mW(ctx, sub);
     const bx = L.pad - 8, by = L.pad - 6;
     const bw = Math.min(w - 2 * bx, Math.max(lw, sw + 1) + 18);
     const bh = big * 1.05 + small * 1.25 + 12;
     ctx.fillStyle = `rgba(16,30,44,${pillAlpha})`;
     rr(ctx, bx, by, bw, bh, 12); ctx.fill();
-    ctx.font = `800 ${big}px ${FONT}`;
+    setF(ctx, `800 ${big}px ${FONT}`);
     shadowText(ctx, label, L.pad, L.pad, color, 'rgba(10,30,50,0.35)');
-    ctx.font = `600 ${small}px ${FONT}`;
+    setF(ctx, `600 ${small}px ${FONT}`);
     shadowText(ctx, sub, L.pad + 1, L.pad + big * 1.05, subColor || '#ffffff', 'rgba(5,15,25,0.7)');
     return { x: bx, y: by, w: bw, h: bh, titleW: lw, big };
   }
@@ -249,14 +313,14 @@
     const cx0 = p.x, cy0 = p.y - 6 - ch;
     if (cy0 < 0) return;
     panel(ctx, cx0, cy0, cw, ch, ch / 2);
-    ctx.font = `800 ${lf}px ${FONT}`;
-    const labW = Math.max(ctx.measureText('Jump').width, ctx.measureText('flick up!').width);
+    setF(ctx, `800 ${lf}px ${FONT}`);
+    const labW = Math.max(mW(ctx, 'Jump'), mW(ctx, 'flick up!'));
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     let a = 1;
     if (ready && !reduceMotion) a = 0.7 + 0.3 * (0.5 + 0.5 * Math.sin(t / 110));
     ctx.globalAlpha = a;
     ctx.fillStyle = ready ? '#ff9b73' : 'rgba(255,255,255,0.92)';
-    ctx.fillText(ready ? 'flick up!' : 'Jump', cx0 + ip + 2, cy0 + ch / 2 + 1);
+    fT(ctx, ready ? 'flick up!' : 'Jump', cx0 + ip + 2, cy0 + ch / 2 + 1);
     ctx.globalAlpha = 1;
     // charge bar
     const bx = cx0 + ip + 2 + labW + 8, bw = cx0 + cw - ip - 2 - bx, bh = Math.max(6, Math.round(ch * 0.32));
@@ -264,11 +328,11 @@
     if (bw < 16) return;
     ctx.fillStyle = 'rgba(255,255,255,0.15)';
     rr(ctx, bx, by, bw, bh, bh / 2); ctx.fill();
-    ctx.save();
+    hSave(ctx);
     rr(ctx, bx, by, bw, bh, bh / 2); ctx.clip();
     ctx.fillStyle = rgb(mix(C_WHITE, C_ACCENT, clamp(load / 0.6, 0, 1)));
     ctx.fillRect(bx, by, bw * load, bh);
-    ctx.restore();
+    hRestore(ctx);
     // "ready" tick at 60 %
     ctx.fillStyle = 'rgba(255,255,255,0.8)';
     ctx.fillRect(bx + bw * 0.6 - 0.75, by - 3, 1.5, bh + 6);
@@ -309,34 +373,34 @@
     const x = L.pad, y = sb.y + sb.h + 8;
     ctx.globalAlpha = alpha;
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    ctx.font = `800 ${big}px ${FONT}`;
-    const ww = ctx.measureText(info.word).width;
-    ctx.font = `700 ${small}px ${FONT}`;
-    const fw = flip ? ctx.measureText('  ' + flip).width : 0;
+    setF(ctx, `800 ${big}px ${FONT}`);
+    const ww = mW(ctx, info.word);
+    setF(ctx, `700 ${small}px ${FONT}`);
+    const fw = flip ? mW(ctx, '  ' + flip) : 0;
     let statText = stats.join(' · ');
     const maxW = w - 2 * L.pad - 16;
-    if (ctx.measureText(statText).width > maxW) statText = stats.slice(0, 2).join(' · ');
-    const sw = ctx.measureText(statText).width;
+    if (mW(ctx, statText) > maxW) statText = stats.slice(0, 2).join(' · ');
+    const sw = mW(ctx, statText);
     const bw = Math.min(maxW + 16, Math.max(ww + fw, sw) + 18);
     const bh = big * 1.1 + (statText ? small * 1.3 : 0) + 10;
     ctx.fillStyle = 'rgba(16,24,32,0.78)';
     rr(ctx, x - 8, y, bw, bh, 12); ctx.fill();
     ctx.fillStyle = info.col;
     rr(ctx, x - 8, y + 8, 4, bh - 16, 2); ctx.fill();
-    ctx.font = `800 ${big}px ${FONT}`;
+    setF(ctx, `800 ${big}px ${FONT}`);
     ctx.fillStyle = info.col;
-    ctx.fillText(info.word, x + 2, y + 5);
+    fT(ctx, info.word, x + 2, y + 5);
     if (flip) {
-      ctx.font = `700 ${small}px ${FONT}`;
+      setF(ctx, `700 ${small}px ${FONT}`);
       ctx.fillStyle = '#ffffff';
       ctx.textBaseline = 'alphabetic';
-      ctx.fillText('  ' + flip, x + 2 + ww, y + 5 + big * 0.86);
+      fT(ctx, '  ' + flip, x + 2 + ww, y + 5 + big * 0.86);
       ctx.textBaseline = 'top';
     }
     if (statText) {
-      ctx.font = `600 ${small}px ${FONT}`;
+      setF(ctx, `600 ${small}px ${FONT}`);
       ctx.fillStyle = 'rgba(255,255,255,0.92)';
-      ctx.fillText(statText, x + 2, y + 5 + big * 1.1);
+      fT(ctx, statText, x + 2, y + 5 + big * 1.1);
     }
     ctx.globalAlpha = 1;
     return y + bh;
@@ -357,14 +421,14 @@
     const M = cfg.meter;
     const { pad, ip, lf } = L;
     const S = L.padSize;
-    ctx.font = `700 ${lf}px ${FONT}`;
-    const colW = Math.max(L.barW, Math.ceil(ctx.measureText(M.label).width));
+    setF(ctx, `700 ${lf}px ${FONT}`);
+    const colW = Math.max(L.barW, Math.ceil(mW(ctx, M.label)));
     // pad label: shrink a step if needed, then widen the gap so it never truncates
     const comLabel = cfg.label;
     let comFont = lf;
-    ctx.font = `700 ${comFont}px ${FONT}`;
-    if (ctx.measureText(comLabel).width > S + L.gap + 4) { comFont = Math.max(10, lf - 1); ctx.font = `700 ${comFont}px ${FONT}`; }
-    const comW = Math.ceil(ctx.measureText(comLabel).width);
+    setF(ctx, `700 ${comFont}px ${FONT}`);
+    if (mW(ctx, comLabel) > S + L.gap + 4) { comFont = Math.max(10, lf - 1); setF(ctx, `700 ${comFont}px ${FONT}`); }
+    const comW = Math.ceil(mW(ctx, comLabel));
     const gap = Math.max(L.gap, comW - S + 10);
     const pw = ip + S + gap + colW + ip;
     const ph = ip + S + 5 + lf + ip;
@@ -384,18 +448,18 @@
     // the "lean in" half (travel direction in walk mode, toward the bag in fight mode) is tinted
     if (cfg.dir && !fallen) {
       const dir = cfg.dir;
-      ctx.save();
+      hSave(ctx);
       rr(ctx, sx, sy, S, S, 7); ctx.clip();
       ctx.fillStyle = 'rgba(255,90,31,0.18)';
       if (dir > 0) ctx.fillRect(cx, sy, S / 2, S); else ctx.fillRect(sx, sy, S / 2, S);
-      ctx.restore();
+      hRestore(ctx);
       if (S >= 80) {
-        ctx.font = `700 ${cf}px ${FONT}`;
+        setF(ctx, `700 ${cf}px ${FONT}`);
         ctx.textBaseline = 'top';
         ctx.fillStyle = 'rgba(255,255,255,0.7)';
         const inX = dir > 0 ? sx + S - 4 : sx + 4, backX = dir > 0 ? sx + 4 : sx + S - 4;
-        ctx.textAlign = dir > 0 ? 'right' : 'left'; ctx.fillText(cfg.dirLabels[0], inX, sy + 3);
-        ctx.textAlign = dir > 0 ? 'left' : 'right'; ctx.fillText(cfg.dirLabels[1], backX, sy + 3);
+        ctx.textAlign = dir > 0 ? 'right' : 'left'; fT(ctx, cfg.dirLabels[0], inX, sy + 3);
+        ctx.textAlign = dir > 0 ? 'left' : 'right'; fT(ctx, cfg.dirLabels[1], backX, sy + 3);
       }
     }
     // crosshair + rings
@@ -422,12 +486,12 @@
 
     // "crouch" / "duck" axis label: bottom corner on the side away from both dots
     if (S >= 96) {
-      ctx.font = `700 ${cf}px ${FONT}`;
+      setF(ctx, `700 ${cf}px ${FONT}`);
       ctx.textBaseline = 'bottom';
       ctx.fillStyle = 'rgba(255,255,255,0.6)';
       const lean = (hasStick ? d.comX : 0) + (hasBody ? bodyX : 0);
-      if (lean > 0.05) { ctx.textAlign = 'left'; ctx.fillText(cfg.bottomLabel, sx + 4, sy + S - 3); }
-      else { ctx.textAlign = 'right'; ctx.fillText(cfg.bottomLabel, sx + S - 4, sy + S - 3); }
+      if (lean > 0.05) { ctx.textAlign = 'left'; fT(ctx, cfg.bottomLabel, sx + 4, sy + S - 3); }
+      else { ctx.textAlign = 'right'; fT(ctx, cfg.bottomLabel, sx + S - 4, sy + S - 3); }
     }
 
     // direction arrow (faint), through the centre: travel (walk) or toward the bag (fight)
@@ -465,8 +529,8 @@
     // label under the pad
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
     ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    ctx.font = `700 ${comFont}px ${FONT}`;
-    ctx.fillText(comLabel, Math.max(cx, sx + comW / 2), sy + S + 5);
+    setF(ctx, `700 ${comFont}px ${FONT}`);
+    fT(ctx, comLabel, Math.max(cx, sx + comW / 2), sy + S + 5);
 
     // --- vertical meter: Balance (walk) / Power (fight) ---
     const colX = sx + S + gap;
@@ -482,12 +546,12 @@
       let alpha = 1;
       if (warn && !reduceMotion) alpha = 0.65 + 0.35 * (0.5 + 0.5 * Math.sin(t / 90));
       const fh = Math.max(L.barW, bh * val);
-      ctx.save();
+      hSave(ctx);
       rr(ctx, bx, by, L.barW, bh, L.barW / 2); ctx.clip();
       ctx.globalAlpha = alpha;
       ctx.fillStyle = rgb(M.color(val));
       ctx.fillRect(bx, by + bh - fh, L.barW, fh);
-      ctx.restore();
+      hRestore(ctx);
     }
     // danger tick (balance 85 %)
     if (isFinite(M.warnAt)) {
@@ -500,12 +564,12 @@
       ctx.fillRect(bx - 3, by + bh * (1 - clamp(M.best, 0, 1)) - 1, L.barW + 6, 2);
     }
     // value above the bar
-    ctx.font = `700 ${lf}px ${FONT}`;
+    setF(ctx, `700 ${lf}px ${FONT}`);
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
     ctx.fillStyle = warn ? rgb(mix(C_RED, C_WHITE, 0.35)) : 'rgba(255,255,255,0.92)';
-    ctx.fillText(hasVal ? `${Math.round(val * 100)}%` : '–', colX + colW / 2, sy);
+    fT(ctx, hasVal ? `${Math.round(val * 100)}%` : '–', colX + colW / 2, sy);
     ctx.fillStyle = 'rgba(255,255,255,0.92)';
-    ctx.fillText(M.label, colX + colW / 2, sy + S + 5);
+    fT(ctx, M.label, colX + colW / 2, sy + S + 5);
 
     return { x: px0, y: py0, w: pw, h: ph };
   }
@@ -543,7 +607,7 @@
     // track with zone shading (darker -> accent toward the edges)
     ctx.fillStyle = 'rgba(255,255,255,0.12)';
     rr(ctx, mx, my, mw, bh, bh / 2); ctx.fill();
-    ctx.save();
+    hSave(ctx);
     rr(ctx, mx, my, mw, bh, bh / 2); ctx.clip();
     let prev = 0;
     ZONES.forEach((z, i) => {
@@ -562,7 +626,7 @@
       const x0 = Math.min(cx, xAt(x)), x1 = Math.max(cx, xAt(x));
       ctx.fillRect(x0, my + 2, x1 - x0, bh - 4);
     }
-    ctx.restore();
+    hRestore(ctx);
 
     // zone boundary ticks + centre
     ctx.fillStyle = 'rgba(255,255,255,0.55)';
@@ -583,17 +647,17 @@
     ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
     prev = 0;
     ZONES.forEach((z, i) => {
-      ctx.font = `800 ${zf}px ${FONT}`;
+      setF(ctx, `800 ${zf}px ${FONT}`);
       const room = zoneW - (i === 0 ? 8 : 3);
-      const text = [z.name, z.short, z.letter].find(s => ctx.measureText(s).width <= room);
+      const text = [z.name, z.short, z.letter].find(s => mW(ctx, s) <= room);
       const mid = (prev + z.to) / 2;
       prev = z.to;
       if (!text) return;
       for (const side of [-1, 1]) {
         const active = activeOn && i === activeZi && activeSide === side;
-        ctx.font = `${active ? 800 : 600} ${zf}px ${FONT}`;
+        setF(ctx, `${active ? 800 : 600} ${zf}px ${FONT}`);
         ctx.fillStyle = active ? (i === ZONES.length - 1 ? '#ffb08f' : '#ffffff') : 'rgba(255,255,255,0.55)';
-        ctx.fillText(text, xAt(side * mid), my - 4);
+        fT(ctx, text, xAt(side * mid), my - 4);
       }
     });
 
@@ -616,7 +680,7 @@
 
     // readout under the bar: stick vs actual speed
     ctx.textBaseline = 'top'; ctx.textAlign = 'center';
-    ctx.font = `700 ${lf}px ${FONT}`;
+    setF(ctx, `700 ${lf}px ${FONT}`);
     const ry = ty + triH + 4;
     const sPct = Math.round(ax * 100), aPct = Math.round(Math.abs(actual) * 100);
     const arrow = x > 0.001 ? ' →' : x < -0.001 ? ' ←' : '';
@@ -628,19 +692,19 @@
     const tri = readout.indexOf('▲');
     if (tri < 0) {
       ctx.fillStyle = 'rgba(255,255,255,0.92)';
-      ctx.fillText(readout, cx, ry);
+      fT(ctx, readout, cx, ry);
     } else {
       const a = readout.slice(0, tri), b = readout.slice(tri);
-      const wa = ctx.measureText(a).width, wb = ctx.measureText(b).width;
+      const wa = mW(ctx, a), wb = mW(ctx, b);
       const x0 = cx - (wa + wb) / 2;
       ctx.textAlign = 'left';
-      ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillText(a, x0, ry);
-      ctx.fillStyle = '#ff9b73'; ctx.fillText(b, x0 + wa, ry);
+      ctx.fillStyle = 'rgba(255,255,255,0.92)'; fT(ctx, a, x0, ry);
+      ctx.fillStyle = '#ff9b73'; fT(ctx, b, x0 + wa, ry);
     }
     if (gw >= 300) {
-      ctx.font = `600 ${Math.max(10, lf - 1)}px ${FONT}`;
+      setF(ctx, `600 ${Math.max(10, lf - 1)}px ${FONT}`);
       ctx.fillStyle = 'rgba(255,255,255,0.5)';
-      ctx.textAlign = 'left'; ctx.fillText('Speed', gx + ip, ry);
+      ctx.textAlign = 'left'; fT(ctx, 'Speed', gx + ip, ry);
     }
   }
 
@@ -769,18 +833,18 @@
     if (since < 0 || since > COMBO_HOLD + (reduceMotion ? 0 : COMBO_FADE)) return;
     const alpha = since > COMBO_HOLD ? 1 - (since - COMBO_HOLD) / COMBO_FADE : 1;
     const fs = Math.round(clamp(sb.big * 0.5, 14, 26));
-    ctx.font = `800 ${fs}px ${FONT}`;
+    setF(ctx, `800 ${fs}px ${FONT}`);
     const x0 = L.pad + sb.titleW + 12;
     let text = `Combo ×${c}`;
-    let tw = ctx.measureText(text).width;
-    if (x0 + tw + 20 > w - L.pad) { text = `×${c}`; tw = ctx.measureText(text).width; }
+    let tw = mW(ctx, text);
+    if (x0 + tw + 20 > w - L.pad) { text = `×${c}`; tw = mW(ctx, text); }
     const bw = tw + 20, bh = fs + 12;
     if (x0 + bw > w - L.pad) return;
     const bx = x0, by = L.pad + sb.big * 0.55 - bh / 2;
     let s = 1;
     const k = (t - FT.comboAt) / 240;
     if (!reduceMotion && FT.comboAt >= 0 && k >= 0 && k < 1) s = 1 + 0.4 * (1 - k) * (1 - k);
-    ctx.save();
+    hSave(ctx);
     ctx.globalAlpha = clamp(alpha, 0, 1);
     ctx.translate(bx + bw / 2, by + bh / 2); ctx.scale(s, s); ctx.translate(-(bx + bw / 2), -(by + bh / 2));
     ctx.fillStyle = ACCENT;
@@ -788,8 +852,8 @@
     ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.5;
     rr(ctx, bx, by, bw, bh, bh / 2); ctx.stroke();
     ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(text, bx + bw / 2, by + bh / 2 + 1);
-    ctx.restore();
+    fT(ctx, text, bx + bw / 2, by + bh / 2 + 1);
+    hRestore(ctx);
   }
 
   // Punch card under the status block (like the landing card): name, power, landed + force / missed.
@@ -810,14 +874,14 @@
     const resA = lp.landed ? 'landed' : 'missed';
     const resB = lp.landed && isFinite(lp.newtons) && lp.newtons > 0 ? ` · ${fmtN(lp.newtons)}` : '';
     const x = L.pad;
-    ctx.save();
+    hSave(ctx);
     ctx.globalAlpha = clamp(alpha, 0, 1);
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    ctx.font = `800 ${big}px ${FONT}`;
-    const nw = ctx.measureText(name).width;
-    ctx.font = `700 ${small}px ${FONT}`;
-    const ew = extra ? ctx.measureText('  ' + extra).width : 0;
-    const rw = ctx.measureText(resA + resB).width;
+    setF(ctx, `800 ${big}px ${FONT}`);
+    const nw = mW(ctx, name);
+    setF(ctx, `700 ${small}px ${FONT}`);
+    const ew = extra ? mW(ctx, '  ' + extra) : 0;
+    const rw = mW(ctx, resA + resB);
     const maxW = w - 2 * L.pad - 16;
     const bw = Math.min(maxW + 16, Math.max(nw + ew, rw) + 18);
     const bh = big * 1.1 + small * 1.3 + 10;
@@ -825,23 +889,23 @@
     rr(ctx, x - 8, y, bw, bh, 12); ctx.fill();
     ctx.fillStyle = col;
     rr(ctx, x - 8, y + 8, 4, bh - 16, 2); ctx.fill();
-    ctx.font = `800 ${big}px ${FONT}`;
-    ctx.fillText(name, x + 2, y + 5);
+    setF(ctx, `800 ${big}px ${FONT}`);
+    fT(ctx, name, x + 2, y + 5);
     if (extra) {
-      ctx.font = `700 ${small}px ${FONT}`;
+      setF(ctx, `700 ${small}px ${FONT}`);
       ctx.fillStyle = '#ffffff';
       ctx.textBaseline = 'alphabetic';
-      ctx.fillText('  ' + extra, x + 2 + nw, y + 5 + big * 0.86);
+      fT(ctx, '  ' + extra, x + 2 + nw, y + 5 + big * 0.86);
       ctx.textBaseline = 'top';
     }
-    ctx.font = `700 ${small}px ${FONT}`;
+    setF(ctx, `700 ${small}px ${FONT}`);
     ctx.fillStyle = lp.landed ? '#5fe39a' : 'rgba(255,255,255,0.6)';
-    ctx.fillText(resA, x + 2, y + 5 + big * 1.1);
+    fT(ctx, resA, x + 2, y + 5 + big * 1.1);
     if (resB) {
       ctx.fillStyle = 'rgba(255,255,255,0.92)';
-      ctx.fillText(resB, x + 2 + ctx.measureText(resA).width, y + 5 + big * 1.1);
+      fT(ctx, resB, x + 2 + mW(ctx, resA), y + 5 + big * 1.1);
     }
-    ctx.restore();
+    hRestore(ctx);
   }
 
   // Body pad config for fight mode: lean (+ toward the bag) and duck from state.fight, live Wind-up meter.
@@ -864,7 +928,7 @@
     const cY = type === 'uppercut' ? -1.3 : type === 'haymaker' ? 1.3 : 0;
     const col = TYPE_COL[type];
     const x0 = -0.78, x2 = 0.72;
-    ctx.save();
+    hSave(ctx);
     ctx.globalAlpha = a;
     ctx.strokeStyle = col; ctx.fillStyle = col;
     ctx.lineWidth = Math.max(2, SP * 0.022); ctx.lineCap = 'round';
@@ -883,15 +947,15 @@
     // name chip on the path's apex (above the line for a straight)
     const ly = type === 'uppercut' ? -0.62 : type === 'haymaker' ? 0.62 : 0.42;
     const name = gestureName(type);
-    ctx.font = `800 11px ${FONT}`;
-    const chW = ctx.measureText(name).width + 10, chH = 16;
+    setF(ctx, `800 11px ${FONT}`);
+    const chW = mW(ctx, name) + 10, chH = 16;
     const lx = X(0), lyy = Y(ly);
     ctx.globalAlpha = Math.min(1, a + 0.15);
     ctx.fillStyle = 'rgba(16,22,30,0.88)';
     rr(ctx, lx - chW / 2, lyy - chH / 2, chW, chH, 8); ctx.fill();
     ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(name, lx, lyy + 0.5);
-    ctx.restore();
+    fT(ctx, name, lx, lyy + 0.5);
+    hRestore(ctx);
   }
 
   // Bottom-right in fight mode: round "Right stick" punch pad (+ force meter when there is room).
@@ -903,10 +967,10 @@
     const fitSize = band => Math.floor(Math.max(64, Math.min(150, band - 2 * ip - lf - 5)));
     let SP = fitSize(h * 0.36 - pad - 3);
     const sf = 11;                                   // side-label font
-    ctx.font = `800 ${sf}px ${FONT}`;
-    let sideW = Math.ceil(Math.max(ctx.measureText('back').width, ctx.measureText('throw').width)) + 8;
-    ctx.font = `700 ${lf}px ${FONT}`;
-    const colW = Math.ceil(Math.max(L.barW, ctx.measureText('Force').width, ctx.measureText('9.9 kN').width));
+    setF(ctx, `800 ${sf}px ${FONT}`);
+    let sideW = Math.ceil(Math.max(mW(ctx, 'back'), mW(ctx, 'throw'))) + 8;
+    setF(ctx, `700 ${lf}px ${FONT}`);
+    const colW = Math.ceil(Math.max(L.barW, mW(ctx, 'Force'), mW(ctx, '9.9 kN')));
     let useForce = w >= 480;
     const avail = w - pad - leftEdge - 10;
     const width = () => ip + 2 * sideW + SP + (useForce ? L.gap + colW : 0) + ip;
@@ -927,7 +991,7 @@
     const Y = y => cy - y * R;                       // stick y (up +) -> screen
 
     // gate with BACK / FORWARD zones (relative to facing)
-    ctx.save();
+    hSave(ctx);
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.clip();
     ctx.fillStyle = 'rgba(255,255,255,0.06)';
     ctx.fillRect(cx - R, cy - R, 2 * R, 2 * R);
@@ -947,7 +1011,7 @@
       ctx.moveTo(X(-0.5), Y(-0.45)); ctx.lineTo(X(0.5), Y(-0.45));
       ctx.stroke(); ctx.setLineDash([]);
     }
-    ctx.restore();
+    hRestore(ctx);
     ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
 
@@ -962,7 +1026,7 @@
     // live trail (last ~600 ms), fading with age
     const tr = F.trail;
     if (tr.length > 1) {
-      ctx.save();
+      hSave(ctx);
       ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(2, SP * 0.026);
       ctx.strokeStyle = '#ffffff';
       const n = tr.length, hasAge = tr.every(q => isFinite(q.age));
@@ -973,14 +1037,14 @@
         ctx.globalAlpha = a * 0.85;
         ctx.beginPath(); ctx.moveTo(cx + x0 * R, cy - y0 * R); ctx.lineTo(cx + x1 * R, cy - y1 * R); ctx.stroke();
       }
-      ctx.restore();
+      hRestore(ctx);
     }
 
     // wind-up ring: fills from 12 o'clock toward the BACK side as the stick is held back
     const ch = F.charge;
     if (ch > 0.01) {
       const rr2 = R + 4;
-      ctx.save();
+      hSave(ctx);
       ctx.lineWidth = 3.5; ctx.lineCap = 'round';
       ctx.strokeStyle = 'rgba(255,255,255,0.12)';
       ctx.beginPath(); ctx.arc(cx, cy, rr2, 0, TAU); ctx.stroke();
@@ -988,7 +1052,7 @@
       if (ch >= 0.8) { ctx.shadowColor = 'rgba(255,90,31,0.9)'; ctx.shadowBlur = 8; }
       const a0 = -Math.PI / 2, sweep = ch * TAU * 0.999;
       ctx.beginPath(); ctx.arc(cx, cy, rr2, a0, a0 - f * sweep, f > 0); ctx.stroke();
-      ctx.restore();
+      hRestore(ctx);
     }
 
     // live aim dot (accent in the throw zone, ringed while chambered in the back zone)
@@ -1008,20 +1072,20 @@
 
     // side labels: "back" beside the back zone, "throw" beside the forward zone
     if (sideW > 0) {
-      ctx.font = `800 ${sf}px ${FONT}`;
+      setF(ctx, `800 ${sf}px ${FONT}`);
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       const leftX = sx - sideW / 2, rightX = sx + SP + sideW / 2;
       ctx.fillStyle = 'rgba(255,255,255,0.75)';
-      ctx.fillText('back', f > 0 ? leftX : rightX, cy);
+      fT(ctx, 'back', f > 0 ? leftX : rightX, cy);
       ctx.fillStyle = '#ff9b73';
-      ctx.fillText('throw', f > 0 ? rightX : leftX, cy);
+      fT(ctx, 'throw', f > 0 ? rightX : leftX, cy);
     }
 
     // caption: wind-up % while chambering, else the stick's name
-    ctx.font = `700 ${lf}px ${FONT}`;
+    setF(ctx, `700 ${lf}px ${FONT}`);
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    if (ch > 0.05) { ctx.fillStyle = '#ff9b73'; ctx.fillText(`wind-up ${Math.round(ch * 100)}%`, cx, sy + SP + 5); }
-    else { ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillText('Right stick', cx, sy + SP + 5); }
+    if (ch > 0.05) { ctx.fillStyle = '#ff9b73'; fT(ctx, `wind-up ${Math.round(ch * 100)}%`, cx, sy + SP + 5); }
+    else { ctx.fillStyle = 'rgba(255,255,255,0.92)'; fT(ctx, 'Right stick', cx, sy + SP + 5); }
 
     // force meter (last landed punch, N) with a best-so-far tick
     if (useForce) {
@@ -1033,23 +1097,23 @@
       rr(ctx, bx, by, L.barW, bh, L.barW / 2); ctx.fill();
       if (isFinite(nN) && nN > 0) {
         const frac = clamp(nN / FORCE_MAX, 0, 1), fh = Math.max(L.barW, bh * frac);
-        ctx.save();
+        hSave(ctx);
         rr(ctx, bx, by, L.barW, bh, L.barW / 2); ctx.clip();
         ctx.fillStyle = rgb(mix([255, 190, 160], C_ACCENT, frac));
         ctx.fillRect(bx, by + bh - fh, L.barW, fh);
-        ctx.restore();
+        hRestore(ctx);
       }
       if (FT.bestForce > 0) {
         ctx.fillStyle = '#ffd84a';
         ctx.fillRect(bx - 3, by + bh * (1 - clamp(FT.bestForce / FORCE_MAX, 0, 1)) - 1, L.barW + 6, 2);
       }
-      ctx.font = `700 ${lf}px ${FONT}`;
+      setF(ctx, `700 ${lf}px ${FONT}`);
       ctx.textAlign = 'center'; ctx.textBaseline = 'top';
       const txt = isFinite(nN) ? `${(nN / 1000).toFixed(1)} kN` : (lp && !lp.landed ? 'miss' : '–');
       ctx.fillStyle = isFinite(nN) ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.55)';
-      ctx.fillText(txt, colX + colW / 2, sy);
+      fT(ctx, txt, colX + colW / 2, sy);
       ctx.fillStyle = 'rgba(255,255,255,0.92)';
-      ctx.fillText('Force', colX + colW / 2, sy + SP + 5);
+      fT(ctx, 'Force', colX + colW / 2, sy + SP + 5);
     }
   }
 
@@ -1217,13 +1281,13 @@
   // narrow / short stages: the hint replaces the status sub-line (longest that fits in ~55 % of the width)
   function hintSubLine(ctx, w, L, hint) {
     const big = clamp(w * 0.075, 24, 52), small = clamp(big * 0.36, 12, 18);
-    ctx.font = `600 ${small}px ${FONT}`;
+    setF(ctx, `600 ${small}px ${FONT}`);
     return fit(ctx, hint.text, Math.max(120, w * 0.55 - L.pad));
   }
 
   // a tiny left-stick gate showing the motion the hint asks for
   function drawHintIcon(ctx, kind, cx, cy, R) {
-    ctx.save();
+    hSave(ctx);
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
@@ -1243,7 +1307,7 @@
     } else if (kind === 'run') { chev(cx - a * 0.3, cy, 1, 0); chev(cx + a * 0.25, cy, 1, 0); }
     else if (kind === 'lean') { chev(cx - a * 0.45, cy, -1, 0); chev(cx + a * 0.45, cy, 1, 0); }
     else { ctx.strokeStyle = PK_ORANGE; ctx.beginPath(); ctx.moveTo(cx - a * 0.5, cy); ctx.lineTo(cx + a * 0.5, cy); ctx.stroke(); }
-    ctx.restore();
+    hRestore(ctx);
   }
 
   // the hint pill (left-aligned under the status block); returns its rect
@@ -1251,14 +1315,14 @@
   function drawHint(ctx, w, L, y, hint) {
     const fs = Math.round(clamp(w * 0.03, 12, 15));
     const R = Math.round(fs * 0.62);
-    ctx.font = `700 ${fs}px ${FONT}`;
+    setF(ctx, `700 ${fs}px ${FONT}`);
     const x = L.pad - 8, padL = 8, gap = 7;
     const maxText = w * 0.4 - x - padL - 2 * R - gap - 12;
     const text = fit(ctx, hint.text, maxText);
-    if (ctx.measureText(text).width > maxText) return null;
-    const tw = ctx.measureText(text).width;
+    if (mW(ctx, text) > maxText) return null;
+    const tw = mW(ctx, text);
     const bh = Math.max(fs + 12, 2 * R + 8), bw = padL + 2 * R + gap + tw + 12;
-    ctx.save();
+    hSave(ctx);
     ctx.globalAlpha = clamp(num(hint.alpha, 1), 0, 1);
     ctx.fillStyle = 'rgba(16,24,32,0.78)';
     rr(ctx, x, y, bw, bh, bh / 2); ctx.fill();
@@ -1267,8 +1331,8 @@
     drawHintIcon(ctx, hint.icon, x + padL + R, y + bh / 2, R);
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(text, x + padL + 2 * R + gap, y + bh / 2 + 1, maxText);
-    ctx.restore();
+    fT(ctx, text, x + padL + 2 * R + gap, y + bh / 2 + 1, maxText);
+    hRestore(ctx);
     return { x, y, w: bw, h: bh };
   }
 
@@ -1285,14 +1349,14 @@
     if (age > PK_CARD_MS - PK_CARD_FADE && !reduceMotion) alpha = (PK_CARD_MS - age) / PK_CARD_FADE;
     const big = clamp(w * 0.045, 18, 32), small = clamp(big * 0.5, 12, 16);
     const maxW = Math.max(110, w * 0.4 - L.pad - 16);
-    ctx.save();
+    hSave(ctx);
     ctx.globalAlpha = clamp(alpha, 0, 1);
     ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-    ctx.font = `800 ${big}px ${FONT}`;
-    const ww = Math.min(ctx.measureText(c.word).width, maxW);
-    ctx.font = `600 ${small}px ${FONT}`;
+    setF(ctx, `800 ${big}px ${FONT}`);
+    const ww = Math.min(mW(ctx, c.word), maxW);
+    setF(ctx, `600 ${small}px ${FONT}`);
     const sub = c.sub ? fit(ctx, [c.sub, c.sub.split(' · ')[0]], maxW) : '';
-    const sw = sub ? Math.min(ctx.measureText(sub).width, maxW) : 0;
+    const sw = sub ? Math.min(mW(ctx, sub), maxW) : 0;
     const bw = Math.max(ww, sw) + 18;
     const bh = big * 1.1 + (sub ? small * 1.3 : 0) + 10;
     const x = w - L.pad + 8 - bw + 10;               // text x (the card spans x - 10 .. w - pad + 8)
@@ -1308,14 +1372,14 @@
     rr(ctx, x - 10, y, bw, bh, 12); ctx.fill();
     ctx.fillStyle = c.col;
     rr(ctx, x - 10, y + 8, 4, bh - 16, 2); ctx.fill();
-    ctx.font = `800 ${big}px ${FONT}`;
-    ctx.fillText(c.word, x + 2, y + 5, maxW);
+    setF(ctx, `800 ${big}px ${FONT}`);
+    fT(ctx, c.word, x + 2, y + 5, maxW);
     if (sub) {
-      ctx.font = `600 ${small}px ${FONT}`;
+      setF(ctx, `600 ${small}px ${FONT}`);
       ctx.fillStyle = c.ok ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.6)';
-      ctx.fillText(sub, x + 2, y + 5 + big * 1.1, maxW);
+      fT(ctx, sub, x + 2, y + 5 + big * 1.1, maxW);
     }
-    ctx.restore();
+    hRestore(ctx);
   }
 
   // ---------- layout ----------
@@ -1339,8 +1403,9 @@
     w = num(w, 0); h = num(h, 0);
     if (w < 40 || h < 40) return;
     let saved = false;
+    fontStack.length = 0; wantFont = '10px sans-serif';
     try {
-      ctx.save(); saved = true;
+      hSave(ctx); saved = true;
       ctx.setLineDash && ctx.setLineDash([]);
       ctx.globalAlpha = 1; ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
       const d = readAll(input, state);
@@ -1378,7 +1443,7 @@
     } catch (e) {
       // never break the game loop
     } finally {
-      if (saved) { try { ctx.restore(); } catch (e) { /* ignore */ } }
+      if (saved) { try { hRestore(ctx); } catch (e) { /* ignore */ } }
     }
   }
 

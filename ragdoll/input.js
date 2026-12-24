@@ -1874,8 +1874,15 @@
     setText(cal.prev.ftxt, fset ? 'Fight switch (' + switchName(d.fight) + ')' : 'No fight switch: the F key switches walk / fight.');
   }
 
-  function loop() {
-    try { render(); } catch (e) { /* never let the panel break the game */ if (window.console) console.error(e); }
+  // The panel's live readouts don't need the game's frame rate: ~20 Hz is plenty and leaves slow devices more
+  // time to draw the game. Full rate while calibrating or detecting an axis, which sample the sticks here.
+  var lastPanelT = -1e9;
+  function loop(ts) {
+    var t = typeof ts === 'number' ? ts : now();
+    if (cal || detect || !(t - lastPanelT < 48)) {
+      lastPanelT = t;
+      try { render(); } catch (e) { /* never let the panel break the game */ if (window.console) console.error(e); }
+    }
     window.requestAnimationFrame(loop);
   }
 

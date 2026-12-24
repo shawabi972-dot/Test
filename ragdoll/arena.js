@@ -717,10 +717,39 @@
     const V = readView(ctx, view);
     if (!V) return;
     ctx.save();
-    try { paintGym(ctx, V); } catch (e) { report('drawBackground', e); } finally { ctx.restore(); }
+    try { paintGymCached(ctx, V, view); } catch (e) { report('drawBackground', e); } finally { ctx.restore(); }
   }
 
-  function paintGym(ctx, V) {
+  // Performance: the gym is static but for the dust motes and the clock's hands, so it is rendered once per view
+  // (size, resolution, scale, camera on the device-pixel grid, floor line, facing, bag mount) into an opaque cache
+  // and blitted unscaled at whole device pixels; the moving bits are drawn over it each frame. view.rs = device px
+  // per CSS px, view.ox / view.oy = the CSS-px offset already applied to ctx (screen shake). Without a DOM, or with
+  // an odd transform, it paints directly as before.
+  let gymCv = null, gymKey = '';
+  function paintGymCached(ctx, V, view) {
+    const v = view && typeof view === 'object' ? view : {};
+    const rs = fin(+v.rs) && +v.rs > 0.1 && +v.rs < 8 ? +v.rs : 0;
+    if (!rs || typeof document === 'undefined' || !document.createElement) { paintGym(ctx, V); return; }
+    const k = V.scale * rs, Vs = Object.assign({}, V, { camX: Math.round(V.camX * k) / k, groundY: Math.round(V.groundY * rs) / rs });
+    const bw = Math.round(V.w * rs), bh = Math.round(V.h * rs);
+    const key = [bw, bh, rs, V.scale, Vs.camX, Vs.groundY, face, mountX].join('|');
+    if (key !== gymKey || !gymCv) {
+      if (!gymCv) gymCv = document.createElement('canvas');
+      if (gymCv.width !== bw || gymCv.height !== bh) { gymCv.width = bw; gymCv.height = bh; }
+      const g = gymCv.getContext('2d', { alpha: false });
+      g.setTransform(rs, 0, 0, rs, 0, 0);
+      g.save(); paintGym(g, Vs, 'static'); g.restore();
+      gymKey = key;
+    }
+    const ox = fin(+v.ox) ? Math.round(+v.ox * rs) : 0, oy = fin(+v.oy) ? Math.round(+v.oy * rs) : 0;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(gymCv, ox, oy);
+    ctx.restore();
+    paintGym(ctx, Vs, 'anim');
+  }
+
+  // part: undefined = all, 'static' = all but the dust motes and the clock's hands, 'anim' = only those
+  function paintGym(ctx, V, part) {
     const W = V.w, H = V.h, S = V.scale, CX = V.camX, GY = V.groundY, F = face;
     const HZ = GY - EYE * S;
     const lx = (x, k) => W / 2 + (x - CX) * S * k;
@@ -728,6 +757,11 @@
     const AX = mountX;
     const wallBase = ly(0, KW), wallTop = ly(-WALL_H, KW);
     const xl = CX - W / (2 * S * KW) - 40, xr = CX + W / (2 * S * KW) + 40;   // visible wall x range
+    if (part === 'anim') {
+      for (const wd of windowsInView(AX, F, xl, xr)) drawMotes(ctx, wd, lx, ly, S, V);
+      drawClock(ctx, lx(AX + 112 * F, KW), ly(-238, KW), 14.5 * S * KW, V, 'hands');
+      return;
+    }
 
     // ceiling and wall
     ctx.fillStyle = '#15191e';
@@ -796,7 +830,7 @@
     for (const wd of wins) drawWindow(ctx, wd, lx, ly, S);
     drawPosters(ctx, AX, F, xl, xr, lx, ly, S);
     drawSpeedBag(ctx, AX - 470 * F, lx, ly, S, xl, xr);
-    drawClock(ctx, lx(AX + 112 * F, KW), ly(-238, KW), 14.5 * S * KW, V);
+    drawClock(ctx, lx(AX + 112 * F, KW), ly(-238, KW), 14.5 * S * KW, V, part === 'static' ? 'face' : null);
 
     // cove base where wall meets floor
     const cove = Math.max(1.5, 7 * S * KW);
@@ -835,7 +869,7 @@
     drawBench(ctx, AX, F, lx, ly, S, xl, xr);
 
     // window light on the floor + soft shafts + dust motes
-    for (const wd of wins) drawDaylight(ctx, wd, lx, ly, S, V, kBot);
+    for (const wd of wins) { drawDaylight(ctx, wd, lx, ly, S, V, kBot); if (part !== 'static') drawMotes(ctx, wd, lx, ly, S, V); }
 
     drawRing(ctx, AX, F, CX, lx, ly, S, W);
 
@@ -940,7 +974,11 @@
       for (let i = 1; i < hpts.length; i++) ctx.lineTo(hpts[i][0], hpts[i][1]);
       ctx.closePath(); ctx.fill();
     }
-    // dust motes drifting in the light
+  }
+
+  // dust motes drifting in the daylight shafts (animated: drawn over the cached gym)
+  function drawMotes(ctx, wd, lx, ly, S, V) {
+    const F = face, Z0 = 400, Zw = Z0 / KW;
     const calm = reducedMotion(), t = calm ? 0 : V.t;
     const nm = 16, ga = ctx.globalAlpha;
     ctx.fillStyle = 'rgba(255,246,228,0.5)';
@@ -1051,8 +1089,9 @@
     ctx.fillStyle = ACCENT; ctx.fillRect(lx(tx + 24, k), ly(-seat - th - 7, k), Math.max(1, 2 * S * k), ly(-seat - th, k) - ly(-seat - th - 7, k));
   }
 
-  function drawClock(ctx, x, y, r, V) {
+  function drawClock(ctx, x, y, r, V, only) {
     if (r < 2) return;
+    if (only !== 'hands') {
     ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.arc(x + r * 0.08, y + r * 0.12, r * 1.06, 0, TAU); ctx.fill();
     ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
     ctx.fillStyle = '#e3e8ec'; ctx.beginPath(); ctx.arc(x, y, r * 0.84, 0, TAU); ctx.fill();
@@ -1063,6 +1102,8 @@
       ctx.beginPath(); ctx.moveTo(x + Math.sin(a) * r * 0.78, y - Math.cos(a) * r * 0.78);
       ctx.lineTo(x + Math.sin(a) * r * (0.78 - l), y - Math.cos(a) * r * (0.78 - l)); ctx.stroke();
     }
+    }
+    if (only === 'face') return;
     let hh = 10, mm = 10, ss = 0;
     try { const d = new Date(); hh = d.getHours(); mm = d.getMinutes(); ss = d.getSeconds() + (reducedMotion() ? 0 : d.getMilliseconds() / 1000); } catch (e) { /* default */ }
     const hand = (a, len, wdt, col) => {

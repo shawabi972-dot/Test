@@ -313,9 +313,81 @@
     const V = readView(ctx, view);
     if (!V) return;
     ctx.save();
-    try { paint(ctx, V); } catch (e) { report('draw', e); } finally { ctx.restore(); }
+    try { paintCached(ctx, V, view); } catch (e) { report('draw', e); } finally { ctx.restore(); }
   }
   function drawFront(ctx, view) { /* nothing has to cover him (yet) */ }
+
+  // ---- cached faces: each block is pre-rendered once (at the current scale and resolution) and blitted unscaled at
+  // whole device pixels: one drawImage per block per frame instead of ~20 gradient fills and paths. Edges are rounded
+  // on a world-anchored device grid, so touching blocks stay seamless and nothing shimmers while the view scrolls.
+  // view.rs = device px per CSS px, view.devX = device x of world x = 0, view.devGY = device row of the floor line
+  // (worked out from the view when missing). While view.zooming, a face cached at another scale is drawn scaled.
+  const SPR = new Map();               // id -> { cv, S, rs, L0 (device x of x0 on the world grid), pad, gy, used }
+  let frameNo = 0, rebuilds = 0;
+  // a face for block o: the cached one if it is current; while zooming (stale) or past this frame's rebuild budget,
+  // the cached one at another scale or resolution (drawn scaled); else a fresh one
+  function spriteOf(o, i, S, rs, stale) {
+    let e = SPR.get(o.id);
+    if (e && ((e.S === S && e.rs === rs) || (stale && e.rs === rs) || rebuilds >= 2)) { e.used = frameNo; return e; }
+    if (e) rebuilds++;
+    const Sd = S * rs, pad = Math.ceil(8 * Sd) + 2, padTop = 2, padBot = Math.ceil(4 * Sd) + 2;
+    const L0 = Math.round(o.x0 * Sd), R0 = Math.round(o.x1 * Sd), hT = Math.round(o.top * Sd);
+    const w = R0 - L0 + 2 * pad, h = hT + padTop + padBot;
+    if (w > 8192 || h > 8192 || w * h > 16e6) return null;
+    let cv = e && e.cv;
+    if (!cv) { cv = document.createElement('canvas'); }
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } else cv.getContext('2d').clearRect(0, 0, w, h);
+    const g = cv.getContext('2d');
+    // a view in device px with x0 at column `pad` and the floor line at row padTop + hT
+    const Vv = { w, h, scale: Sd, camX: (L0 - pad + w / 2) / Sd, groundY: padTop + hT, t: 0, px: rs };
+    g.save();
+    drawBlock(g, o, i, Vv, x => (x - Vv.camX) * Sd + w / 2);
+    g.restore();
+    e = { cv, S, rs, L0, pad, gy: padTop + hT, used: frameNo };
+    SPR.set(o.id, e);
+    if (SPR.size > 40) {                // forget the least recently used
+      let old = null;
+      for (const [k, v] of SPR) if (!old || v.used < old[1].used) old = [k, v];
+      if (old) SPR.delete(old[0]);
+    }
+    return e;
+  }
+  function paintCached(ctx, V, view) {
+    if (typeof document === 'undefined' || !document.createElement) { paint(ctx, V); return; }
+    const S = V.scale, half = V.w / 2 / S;
+    const left = V.camX - half - 30, right = V.camX + half + 30;
+    const i0 = firstX1Ge(left);
+    let i1 = i0;
+    while (i1 < N && X0[i1] <= right) i1++;
+    if (i1 === i0) return;
+    const GY = V.groundY;
+    if (GY > V.h + 4 * S && GY - 400 * S > V.h) return;
+    const SX = x => (x - V.camX) * S + V.w / 2;
+    ctx.lineCap = 'butt'; ctx.lineJoin = 'miter'; ctx.setLineDash && ctx.setLineDash([]);
+    for (let i = i0; i < i1; i++) {     // soft contact shadows (small: drawn live)
+      let j = i;
+      while (j + 1 < i1 && X0[j + 1] === X1[j]) j++;
+      contactShadow(ctx, SX(X0[i]), SX(X1[j]), GY, S);
+      i = j;
+    }
+    const v = view && typeof view === 'object' ? view : {};
+    let rs = +v.rs;
+    if (!(fin(rs) && rs > 0.1 && rs < 8)) { try { rs = ctx.getTransform ? Math.abs(ctx.getTransform().a) || 1 : 1; } catch (_) { rs = 1; } }
+    const devX = fin(+v.devX) ? +v.devX : (V.w / 2 - V.camX * S) * rs, ox = Math.round(devX);
+    const devGY = fin(+v.devGY) ? Math.round(+v.devGY) : Math.round(GY * rs);
+    const zooming = !!v.zooming;
+    frameNo++; rebuilds = 0;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (let i = i0; i < i1; i++) {
+      const o = OB[i], e = spriteOf(o, i, S, rs, zooming);
+      if (!e) continue;
+      if (e.S === S && e.rs === rs) ctx.drawImage(e.cv, e.L0 - e.pad + ox, devGY - e.gy);
+      else {                            // a face cached at another scale or resolution, drawn scaled (zooming / catching up)
+        const k = (S * rs) / (e.S * e.rs);
+        ctx.drawImage(e.cv, o.x0 * S * rs + devX - e.pad * k, devGY - e.gy * k, e.cv.width * k, e.cv.height * k);
+      }
+    }
+  }
 
   function paint(ctx, V) {
     const S = V.scale, half = V.w / 2 / S;
@@ -420,9 +492,10 @@
     const { L, R, T, B, S, GY, P, o } = G;
     const sideEnd = n => (!n ? B : n.look !== o.look ? B : n.top >= o.top ? T : Math.round(GY - n.top * S));
     const lb = sideEnd(ln), rb = sideEnd(rn);
-    ctx.strokeStyle = P.edge; ctx.lineWidth = 1;
+    const lw = Math.max(1, Math.round(G.V && G.V.px > 0 ? G.V.px : 1)), hw = lw / 2;   // 1 CSS px (whole device px)
+    ctx.strokeStyle = P.edge; ctx.lineWidth = lw;
     ctx.beginPath();
-    ctx.moveTo(L + 0.5, lb); ctx.lineTo(L + 0.5, T + 0.5); ctx.lineTo(R - 0.5, T + 0.5); ctx.lineTo(R - 0.5, rb);
+    ctx.moveTo(L + hw, lb); ctx.lineTo(L + hw, T + hw); ctx.lineTo(R - hw, T + hw); ctx.lineTo(R - hw, rb);
     ctx.stroke();
   }
 

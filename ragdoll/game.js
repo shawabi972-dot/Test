@@ -91,7 +91,7 @@
   const LAND_H = 80;            // hip height when the legs first reach the ground
   let jst = 0, jT = 0, jPow = 0, jLastCount = null, jCool = 0, jumps = 0, jQueue = 0, jQueuePow = 0.75;
   let jLoadDur = 0.1, jLoadH0 = 0, jLoadH1 = 0, jPushDur = 0.1, jH0 = 0, jHrel = 90, jV0 = 0, jVx = 0, jPitch = 0.6;
-  let jLean0 = 0, jArm0 = 0, jSwing = -1, jGoalH = 0, jPushLean0 = 0.5;
+  let jLean0 = 0, jArm0 = 0, jSwing = -1, jGoalH = 0, jPushLean0 = 0.5, jDrop = false;
   const jToe = [0, 0];
   // air: time, max hip rise, rotation (back-positive: + = backward for his facing), spin rate,
   // open-body spin "momentum", tuck 0..1, legs reaching for the ground 0..1
@@ -100,7 +100,7 @@
   let airTh0 = 0, airTorso = 0, airTorsoPrev = 0, airLeanP = 0, airRot = 0, airSp = 0, takeX = 0;
   // landing: hip height/velocity of the absorb spring, pose crouch from it, planted feet hold
   let lh = 0, lv = 0, landC = 0, landHold = 0, landHoldDur = 0.3, hardT = 0, lastJump = null, landShowT = 0;
-  const holdX = [0, 0];
+  const holdX = [0, 0], holdW = [1, 1];   // ...and which feet are held (a foot still swinging isn't pulled down)
   // ---------- terrain (v5) ----------
   // supS: height of the surface carrying him (px up; the hips are held this much above where they'd be on the floor),
   // smoothed, so a step up or down is a rise or a sink of the hips rather than a jump; supT: where it is heading
@@ -249,23 +249,39 @@
     return dir * Math.min(Math.abs(mx) * lf, VCAP) * VMAX * hf;
   }
 
-  // Foot placement relative to the gait anchor (forward = +x along facing, y up = negative).
-  // heel: 0..1, toes up at touch-down (leaning back = heels first). sp: sprint amount.
+  // Foot placement relative to the gait anchor (forward = +x along facing, y up = negative): [ankle x, ankle y, foot
+  // pitch (+ = heel up about the toe)]. heel: 0..1, toes up at touch-down (leaning back = heels first). sp: sprint amount.
+  // Stance: the toe stays still on the ground while the hips pass over it. Running, the foot lands just in front of the
+  // hips and pushes off well behind them, the heel peeling up about the toe (no flat foot dragged back). Swing: the
+  // foot carries on back and up toward the seat, the knee drives through, the shin reaches and paws back so the foot
+  // lands moving with the ground (no slide, no stop).
+  // ankle ahead of the anchor at touch-down (a long stance can't push off further back than the leg reaches)
+  const tdX = (L, r) => Math.max(L * (0.5 - 0.3 * smooth(r * 1.4)), L - 56);
   function footRel(p, L, D, lift, r, heel, sp, kk) {
     p = ((p % 1) + 1) % 1;
+    const F = LEN.foot, xTD = tdX(L, r);
+    const pTO = lerp(0.5, 1.0, r) * smooth(Math.abs(L) / 36) * (1 - heel);   // toe-off pitch (none in a shuffle)
     if (p < D) {
-      const u = p / D;
-      return [L / 2 - u * L, 0, -heel * 0.55 * (1 - smooth(u / 0.35))];
+      const u = p / D, r0 = lerp(0.6, 0.42, r);
+      const pt = pTO * smooth((u - r0) / (1 - r0)) - (heel * 0.55 + 0.12 * r) * (1 - smooth(u / 0.3));
+      const pu = Math.max(0, pt);
+      return [xTD - u * L + F * (1 - Math.cos(pu)), -F * Math.sin(pu), pt];
     }
     const u = (p - D) / (1 - D);
-    const e = (1 - Math.cos(PI * u)) / 2;
-    const s = Math.sin(PI * u);
-    // running: heel kicks back early in swing, knee drives forward late
+    const xTO = xTD - L + F * (1 - Math.cos(pTO)), yTO = F * Math.sin(pTO);
+    // x: up off the toe and straight through (heel up under the seat, the knee driving), a reach and a paw back to
+    // arrive with (part of) the ground's speed under him
+    const vg = -L * (1 - D) / Math.max(D, 0.2), m0 = 0, m1 = vg * lerp(0.15, 0.42, r);
+    const u2 = u * u, u3 = u2 * u;
+    let x = (2 * u3 - 3 * u2 + 1) * xTO + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * xTD + (u3 - u2) * m1;
     const early = Math.sin(PI * clamp(u * 1.7, 0, 1));
-    const kick = r * kk * (14 + 6 * sp) * early * (1 - u);
-    const ys = Math.sin(PI * Math.pow(u, lerp(1, 0.75, r)));
-    const pitch = 0.35 * s * (1 - heel) - heel * 0.55 * smooth((u - 0.55) / 0.45);
-    return [-L / 2 + e * L - kick, -lift * ys - r * kk * (16 + 5 * sp) * early, pitch];
+    x -= r * kk * (4 + 3 * sp) * early * (1 - u);
+    const ys = Math.sin(PI * Math.pow(u, lerp(1, 0.72, r)));
+    const y = -yTO * (1 - smooth(u / 0.3)) - lift * ys - r * kk * (14 + 6 * sp) * early;
+    // foot: still pointed from the push, toes up as the shin reaches, flat to land
+    const sw = 0.35 * Math.sin(PI * u) * (1 - heel) - heel * 0.55 * smooth((u - 0.55) / 0.45) - 0.12 * r * smooth((u - 0.7) / 0.3);
+    const pitch = lerp(pTO, sw, smooth(u / 0.45));
+    return [x, y, pitch];
   }
 
   // Knee position for a hip and ankle. fs is the smoothed facing (-1..1): the knee bends
@@ -321,7 +337,7 @@
     const u = (pp - D) / (1 - D), tau = (1 - pp) / Math.max(cad, 0.3);
     // the touch-down spot: where the gait will plant it, carried on by his speed, within a stride of the hips
     const hT = px[PELV] + vAct * tau;
-    const xTd = clamp(base + vCmd * tau + face * (L / 2 + r * 6 + 14 * skidAmt), hT - 45, hT + 45);
+    const xTd = clamp(base + vCmd * tau + face * (tdX(L, r) + 14 * skidAmt), hT - 45, hT + 45);
     const gTd = gaitG(xTd + dir * 7, 10, supS), g0 = ftLo[fi];
     return gTd > g0 ? lerp(g0, gTd, smooth(u / 0.5)) : gTd;
   }
@@ -381,9 +397,11 @@
     const L = clamp(vG / Math.max(f, 0.3) * D, -60, 160) * (1 - 0.7 * skidAmt);
 
     // torso & head; lean is world-signed (+ = toward +x)
-    const auto = mv * (lerp(0.05, 0.24, r) + 0.12 * sp)
+    // (speeding up he drives forward from the ground; braking he sits back into it)
+    const auto = mv * (lerp(0.05, 0.26, smooth(r * 1.08)) + 0.1 * sp)
       + crouch * 0.5 * (1 - 0.3 * mv) * (1 - backAny)
       + clamp((vCmd - vAct) * face * 0.0012, -0.15, 0.15)
+      + mv * clamp(aCmd * face * 0.00026, -0.2, 0.16) * (1 - stumbleAmt)
       + 0.5 * stumbleAmt;
     leanGain = lerp(0.3, 0.62, mv);
     autoLean = fs * auto;
@@ -393,14 +411,17 @@
     poseLean = lean;
     const breathe = idle * Math.sin(t * 1.7) * 1.3 * (1 - 0.7 * crouch);
     tx[NECK] = hx + Math.sin(lean) * LEN.torso; ty[NECK] = hy - Math.cos(lean) * LEN.torso + breathe;
-    // head keeps looking ahead: follows a forward lean, stays more upright leaning back
-    const hl = lean * (lean * fs > 0 ? 1.12 : 0.7) + idle * Math.sin(t * 0.6) * 0.04;
+    // head keeps looking ahead: follows a forward lean, stays more upright leaning back; running, the eyes stay level
+    // (the head is held steadier than the trunk)
+    const hl = lean * (lean * fs > 0 ? lerp(1.12, 0.62, mv * r) : 0.7) + idle * Math.sin(t * 0.6) * 0.04;
     tx[HEAD] = tx[NECK] + Math.sin(hl) * LEN.neck; ty[HEAD] = ty[NECK] - Math.cos(hl) * LEN.neck;
 
     // pelvis height (needed for the leg reach below)
-    const bob = mv * ((1 - r) * 2.2 * (1 + Math.cos(TAU * 2 * phi)) / 2 + r * 3 * Math.cos(TAU * 2 * (phi - 0.1)));
+    // (running: the hips sink as the leg loads after touch-down and rise through the push into the flight between steps;
+    // timed early, the hips lag their target)
+    const bob = mv * ((1 - r) * 2.2 * (1 + Math.cos(TAU * 2 * phi)) / 2 + r * (3 + 1 * sp) * Math.cos(TAU * 2 * (phi - 0.2 * D)));
     const turning = 1 - smooth(Math.abs(fs) / 0.5);       // mid-turn: knees soften, hips drop
-    let h = hipTarget() - mv * r * 5 * (1 - crouch) - bob * (1 - 0.4 * crouch)
+    let h = hipTarget() - mv * r * 2 * (1 - crouch) - bob * (1 - 0.4 * crouch)
       - idle * (1 + Math.sin(t * 1.7)) * 0.6 * (1 - 0.7 * crouch) - 9 * turning - 8 * skidAmt;
     if (phase === 'rising') h = riseH;
     if (jst === 4) h -= hipTarget() - lh;                  // landing: the absorb spring's dip
@@ -418,7 +439,7 @@
       const standX = side * (6 + 8 * Math.abs(cx) + 4 * crouch);
       const fyr = gy * mv;
       const heelUp = TOE_RISE * tall * (1 - 0.5 * mv) + 7 * unweight;
-      let axw = base + lerp(fs * standX, face * (gx + r * 6 + 14 * skidAmt), mv);
+      let axw = base + lerp(fs * standX, face * (gx + 14 * skidAmt), mv);
       let ayw = -4 - heelUp + fyr;
       if (phase === 'rising') {
         // kneel: feet tucked behind the hips, then step under them to stand
@@ -427,7 +448,7 @@
       // landing: no foot kicks up behind him (at most 50 px back; at least 20 px below the hips, below)
       if (jst === 4 && (axw - hx) * face < -50) axw = hx - face * 50;
       // just landed: the feet stay where they touched down, then hand over to the gait
-      const hw = landHold > 0 ? smooth(landHold) : 0;
+      const hw = landHold > 0 ? smooth(landHold) * holdW[fi] : 0;
       if (hw > 0) axw = lerp(axw, holdX[side > 0 ? 0 : 1], hw);
       // terrain: the ground under this foot, or (swinging) from where it lifted toward where it will land, and
       // lifted clear of every edge on its way; never into a face too high to step onto
@@ -472,19 +493,25 @@
       tx[k] = kx; ty[k] = ky;
     }
 
-    // arms (opposite to legs): about +-30 deg at a walk, a bent-elbow pump at a sprint
-    const amp = mv * lerp(0.25 + 0.3 * s, 0.85, r) * (1 + 0.3 * sp) * (1 + 0.6 * stumbleAmt);
-    const bend = lerp(0.25 + mv * 0.15, 1.5, r);
+    // arms against the legs (an arm is back while the knee on its side drives through): a relaxed swing at a walk;
+    // running, an elbow-led pump, the hand from chin height in front to past the hip behind, the elbow opening on the
+    // way back and closing on the drive forward a beat after the upper arm (a bigger swing back than forward)
+    const ampW = 0.3 + 0.28 * s, k = mv * (1 + 0.6 * stumbleAmt);
+    const ampF = k * lerp(ampW, 0.76, r) * (1 + 0.1 * sp), ampB = k * lerp(ampW, 0.98, r) * (1 + 0.12 * sp);
+    const po = lerp(0.03, -0.07, r);
     const nx = tx[NECK], ny = ty[NECK];
     const leanF = lean * fs;
     const arms = [[EA, HA, phi, 1], [EB, HB, phi + 0.5, -1]];
     for (const [e, h_, p, side] of arms) {
-      const sg = Math.min(1.15, -amp * Math.cos(TAU * (p - 0.05)) + idle * (0.06 + Math.sin(t * 1.7 + side) * 0.03)
-        + leanF * 0.25 - mv * (1 - r) * 0.05
+      const w = -Math.cos(TAU * (p - po)), we = (1 - Math.cos(TAU * (p - po - 0.04))) / 2;
+      const sg = Math.min(1.15, (ampF + ampB) / 2 * w + (ampF - ampB) / 2 * w * w
+        + idle * (0.06 + Math.sin(t * 1.7 + side) * 0.03)
+        + leanF * lerp(0.25, 0.3, r) - mv * (1 - r) * 0.05 - mv * r * 0.06
         + crouch * 0.9 * (1 - 0.5 * mv)       // squat: arms reach forward as a counterweight
         + back * 0.45 + 0.5 * skidAmt);        // leaning back / skidding: arms come forward
       let ex = nx + fsg * Math.sin(sg) * LEN.upper, ey = ny + Math.cos(sg) * LEN.upper;
-      const fa = sg + bend + (r * 0.25 * Math.cos(TAU * p)) + crouch * 0.3;
+      const bend = lerp(0.22 + mv * (0.15 + 0.12 * we), lerp(1.32, 1.8, we), r);
+      const fa = sg + bend + crouch * 0.3;
       let hx_ = ex + fsg * Math.sin(fa) * LEN.fore, hy_ = ey + Math.cos(fa) * LEN.fore;
       if (phase === 'rising' && kneelAmt > 0) {
         // hands on the ground in front of the shoulders
@@ -713,8 +740,11 @@
     }
   }
 
-  // how high the arms swing up at take-off: a hop barely lifts them, a full jump throws them overhead
+  // how high the arms swing up at take-off: a hop barely lifts them, a full jump throws them overhead (they get there
+  // just after the feet leave: by the take-off they are forward and rising, the swing carries on into the flight)
   function jArmTop() { return lerp(1.5, 2.75, smooth((jPow - 0.25) / 0.6)); }
+  function jArmPush() { return lerp(1.15, 1.75, smooth((jPow - 0.25) / 0.6)); }
+  const J_BACK = -0.6;          // the arms' backswing in the dip (rad, behind)
 
   function startJump(p) {
     if (pkJump(clamp(Number.isFinite(p) ? p : 0.75, 0.25, 1))) return;   // v5: grab / cat leap / precision / vault
@@ -761,7 +791,7 @@
     jV0 = Math.sqrt(2 * G * rise) * 1.04;
     const dvx = jVx - vx, dvy = -jV0 - vy;
     for (let i = 0; i < N; i++) { ox[i] -= dvx * DT; oy[i] -= dvy * DT; }
-    jst = 3; jT = 0; airT = 0; airMaxH = Math.max(0, hr - STAND_H);
+    jst = 3; jT = 0; airT = 0; airMaxH = Math.max(0, hr - STAND_H); jDrop = false;
     airR = 0; airW = 0; spinL = 0; tuck = 0; reach = 0; flipHeld = false; flipTried = false; flipLock = false;
     jG0 = supS; airTop = -py[PELV];
     airSp = clamp(Math.abs(jVx) / VMAX, 0, 1.12);
@@ -787,12 +817,12 @@
       const e = smooth(u);
       h = lerp(jLoadH0, jLoadH1, e);
       lean = lerp(jLean0, 0.5 + 0.15 * jPow, e);
-      sArm = lerp(jArm0, -0.9, smooth(u * 1.3)); eArm = 0.35;
+      sArm = lerp(jArm0, Math.min(J_BACK, jArm0 - 0.3), smooth(u * 1.2)); eArm = 0.35;
     } else {
       u = clamp(jT / jPushDur, 0, 1);
       h = lerp(jH0, jHrel, (3 * u * u - u * u * u) / 2);   // accelerating: fastest at the end
       lean = lerp(jPushLean0, 0.1, smooth(u * 1.1));
-      sArm = lerp(Math.min(jArm0, -0.9), jArmTop(), smooth(u * 1.25)); eArm = lerp(0.35, 0.06, smooth(u * 1.4));
+      sArm = lerp(Math.min(jArm0 - 0.3, J_BACK), jArmPush(), smooth(u)); eArm = lerp(0.35, 0.12, smooth(u * 1.2));
       pitch = jPitch * smooth((u - 0.4) / 0.6);           // toes push last
     }
     ty[PELV] = -(h + supS); tx[PELV] = hx;
@@ -886,8 +916,12 @@
       // out for balance: near arm forward and a little low, far arm higher and back; running, the
       // arms swing against the legs' hitch-kick
       const swing = mv * (1 - G2) * 0.45 * Math.cos(cyc + (side > 0 ? PI : 0)) * amp;
-      let sh = lerp(jArmTop(), side > 0 ? 1.6 : 2.15, settleA) + swing + 0.12 * Math.sin(airT * 7 + side * 1.3) * (1 - mv) * (1 - G2) * (1 - R) * settleA;
-      let el = lerp(0.08, side > 0 ? 0.6 : 0.4, settleA);
+      // (the swing from the take-off carries on up for a moment, then they settle out)
+      // stepping off an edge (no push), the arms come up and out for balance instead
+      const top = jDrop ? (side > 0 ? 1.8 : 2.15) : lerp(jArmPush(), jArmTop(), smooth(airT / 0.13));
+      let sh = lerp(top, jDrop ? (side > 0 ? 1.75 : 2.1) : side > 0 ? 1.6 : 2.15, smooth((airT - 0.06) / 0.4)) + swing
+        + 0.12 * Math.sin(airT * 7 + side * 1.3) * (1 - mv) * (1 - G2) * (1 - R) * settleA;
+      let el = jDrop ? lerp(0.75, side > 0 ? 0.6 : 0.45, settleA) : lerp(0.12, side > 0 ? 0.6 : 0.4, settleA);
       sh = lerp(sh, 1.2 + side * 0.08, R); el = lerp(el, 0.4, R);
       put(e, nx, ny, sh, LEN.upper);
       put(hd, tx[e], ty[e], sh + el, LEN.fore);
@@ -973,7 +1007,7 @@
     const disc = vU * vU + 2 * G * dh;
     airTL = disc > 0 ? Math.max(0, (vU + Math.sqrt(disc)) / G) : 0;
     // v5: a big drop while moving lands in a parkour roll; hands passing an edge he can hang from catch it
-    if (pkAirMoves(ccx, ccy, vcx, vU, gB)) { moveStep(dt); return; }
+    if (pkAirMoves(ccx, ccy, vcx, vU, gB) && moveStep(dt)) return;
     airControl(dt, vU);
     airTargets();
     applyBlend(dt);
@@ -1098,7 +1132,7 @@
     if (gL > 0 && !bodyHit && Math.abs(errEff) <= LAND_OK && pkLandThin(gL)) { lastJump = rec; jCool = JUMP_COOL; return; }
     lh = -py[PELV] - gL; lv = -vcy;
     if (rec.flips) lv = Math.min(lv, -320);   // coming out of a flip he sinks into it
-    holdX[0] = px[AA]; holdX[1] = px[AB];
+    holdX[0] = px[AA]; holdX[1] = px[AB]; holdW[0] = holdW[1] = 1;
     const moving = Math.abs(vcx) > 60;
     landHoldDur = moving ? lerp(0.14, 0, clamp(Math.abs(vcx) / 250, 0, 1)) : 0.5;   // running on: the gait takes the feet
     landHold = 1;
@@ -1113,7 +1147,9 @@
     startBlend(0.06);
   }
 
-  // ---- PkPose: ported verbatim from the motion design (scratchpad/parkour/pkpose.js); the wrapper only is changed ----
+  // ---- PkPose: ported from the motion design (scratchpad/parkour/pkpose.js); since retouched by the motion polish pass
+  // (kong / kongUp keys for momentum and a short flight, mantle / climb-up trailing leg, vault free arm, softer take-off
+  // arm swings, precision apex, a quick toe-off into a flight or a short segment) ----
   // PkPose: parkour moves for the 13-point ragdoll in game.js: keyframe data + a sampler.
   // Pure functions, no DOM. Browser: window.PkPose. Node: require('./pkpose.js').
   //
@@ -1533,8 +1569,9 @@
       const mB = tangents(BODY, T, i => {
         const k = keys[i];
         if (i === 0) {
+          // (M.w0: the torso is already pitching into the move at this rate, rad/s, so it leans in from the first frame)
           const sv = opts.vel || [0, 0];
-          return [sv[0] / 1000, sv[1] / 1000, 0, 0];
+          return [sv[0] / 1000, sv[1] / 1000, (M.w0 || 0) / 1000, 0];
         }
         if (k.stop) return [0, 0, 0, 0];
         if (k.v) return [rv(k.v[0], 'a', ctx) / 1000, rv(k.v[1], 'a', ctx) / 1000, null, null];
@@ -1673,7 +1710,11 @@
         else if (from && !to) {
           const cf = R[i - 1].c[L.c];
           if (cf === 'face') { w = 1 - EASE.smooth(u / 0.45); const o = off(cf, 10 * (1 - w)); if (w > 0) tgt = [from.pt[0] + o[0], from.pt[1] + o[1], from.pt[2]]; }
-          else {
+          else if (pl.keys[i].air || h < 110) {
+            // leaving the ground into a flight (or in a quick move): the heel is already up, the toe goes with the leg at once
+            w = 1 - EASE.smooth(u / 0.3);
+            if (w > 0) tgt = from.pt.slice();
+          } else {
             // toe-off: the heel rolls up about the toe first, then the toe leaves the surface
             w = 1 - EASE.smooth((u - 0.3) / 0.5);
             if (w > 0) {
@@ -1871,8 +1912,12 @@
     // the last part of every climb onto a top: weight onto the far foot (planted on the top at x ~5), hands push off,
     // the near leg folds up behind with its knee at the edge, then drives forward over the top and steps down beside
     const STAND_UP = (t0, bx) => [
+      // (motion pass: the hips rise first with the near knee coming up the face, so it goes over the top edge, not
+      // through the corner)
+      { t: t0 - 70, ph: 'drive', pel: [bx - 14, -46], torso: 0.95, head: 0.55, fB: 'P', c: { fB: 'top' },
+        armA: [52, 22], armB: [64, 36], legA: [95, 150, 110] },
       { t: t0, ph: 'drive', pel: [bx + 1, -56], torso: 0.46, head: 0.28, fB: 'P', c: { fB: 'top' },
-        armA: [20, -16], armB: [36, 0], legA: [98, 218, 178] },
+        armA: [20, -16], armB: [36, 0], legA: [32, 156, 104] },
       { t: t0 + 120, ph: 'swing', pel: [bx + 8, -70], torso: 0.2, head: 0.1, fB: 'P', c: { fB: 'top' },
         armA: [60, 30], armB: [76, 46], legA: [26, 150, 54] },
       { t: t0 + 280, ph: 'stand', pel: [bx + 15, -83], torso: 0.04, head: 0.02, stop: true, fB: 'P',
@@ -1972,10 +2017,10 @@
           c: { hA: 'top', hB: 'top', fA: 'floor', fB: 'floor' }, ev: 'pop' },
         // tuck: hips high and back, shoulders far over the hands; the far knee comes up the face to the corner
         { t: 470, ph: 'tuck', pel: ['N-34', { r: [52, 80, 100], v: ['T-34', 'T-30', 'T-28'] }], torso: 1.15, head: 0.75,
-          hA: 'P', hB: 'P', legB: [45, 150, 100], legA: [100, 110, 76], c: { hA: 'top', hB: 'top' } },
+          hA: 'P', hB: 'P', legB: [45, 150, 100], legA: [94, 130, 100], c: { hA: 'top', hB: 'top' } },
         // far foot lands on the top beside the hands; shoulders ahead of the hands, arms locked
         { t: 560, ph: 'foot', pel: ['N-18', { r: [52, 80, 100], v: ['T-30', 'T-26', 'T-25'] }], torso: 0.98, head: 0.6,
-          hA: 'P', hB: 'P', fB: [5, -4, 7], legA: [100, 104, 72],
+          hA: 'P', hB: 'P', fB: [5, -4, 7], legA: [80, 150, 110],
           c: { hA: 'top', hB: 'top', fB: 'top' }, e: { fB: 'out2' }, ev: 'foot' },
         ...STAND_UP(740, 5),
       ],
@@ -1996,91 +2041,95 @@
           c: { hA: 'top', hB: 'top', fA: 'floor', fB: 'floor' } },
         // jump + pull: feet leave the floor, the chest comes up past the hands, elbows go down then back (the transition)
         { t: 440, ph: 'pull', pel: ['N-34', { r: [100, 130, 155], v: ['T+4', 'T+18', 'T+26'] }], torso: 0.34, head: 0.12,
-          hA: 'P', hB: 'P', legA: [100, 118, 84], legB: [88, 128, 80], c: { hA: 'top', hB: 'top' }, ev: 'pull' },
+          hA: 'P', hB: 'P', legA: [95, 140, 105], legB: [90, 145, 108], c: { hA: 'top', hB: 'top' }, ev: 'pull' },
         // press + tuck: arms lock out, shoulders far over the top, hips high and back; the far knee comes up the face
         { t: 590, ph: 'tuck', pel: ['N-34', -30], torso: 1.15, head: 0.72, hA: 'P', hB: 'P',
-          legB: [45, 150, 100], legA: [100, 110, 76], c: { hA: 'top', hB: 'top' } },
+          legB: [45, 150, 100], legA: [86, 148, 110], c: { hA: 'top', hB: 'top' } },
         { t: 700, ph: 'foot', pel: ['N-15', -24], torso: 1.0, head: 0.62, hA: 'P', hB: 'P', fB: [6, -4, 7],
-          legA: [100, 104, 72], c: { hA: 'top', hB: 'top', fB: 'top' }, e: { fB: 'out2' }, ev: 'foot' },
+          legA: [80, 150, 110], c: { hA: 'top', hB: 'top', fB: 'top' }, e: { fB: 'out2' }, ev: 'foot' },
         ...STAND_UP(900, 6),
       ],
     };
 
     // ------------------------------------------------------------------ kong (monkey) vault
     function kongAdapt(ctx) {
-      // hands go on the near third of the top (the landing slides with his speed, so the far edge is always cleared)
-      ctx.vars.plant = clamp(ctx.depth * 0.25, 12, 30);
+      // hands go on the near half of the top (the landing slides with his speed, so the far edge is always cleared)
+      ctx.vars.plant = clamp(ctx.depth * 0.4, 12, 40);
       ctx.vars.plantB = ctx.vars.plant - 4;
     }
+    // (motion pass: momentum kept through the whole vault - the hips travel at about his run speed from the gather to the
+    // landing, rising smoothly through the hand plant to the release instead of dropping onto the box; hands on it for
+    // ~80 ms; a short flight with the legs opening early for the landing)
     const KONG_IN = [
       { t: 0, ph: 'start' },
-      // gather: a long last step into a two-foot take-off, arms drawn back, hips low
-      { t: 110, ph: 'gather', ts: 'run', pel: ['N-150', 'F-71'], torso: 0.5, head: 0.2,
-        fA: ['N-138', 'F-4', 8], fB: ['N-146', 'F-4', 8], c: { fA: 'floor', fB: 'floor' },
-        armA: [150, 100], armB: [160, 112], ev: 'plantFeet' },
-      // take-off: legs drive, toes push last, arms whip forward, the body pitches into the dive
-      { t: 190, ph: 'takeoff', pel: ['N-118', 'F-86'], torso: 0.86, head: 0.5,
+      // gather: a long last step into a two-foot take-off, hips low and forward, arms drawn back
+      { t: 105, ph: 'gather', ts: 'run', pel: ['N-150', 'F-72'], torso: 0.88, head: 0.5,
+        fA: ['N-145', 'F-4', 8], fB: ['N-157', 'F-4', 8], c: { fA: 'floor', fB: 'floor' },
+        armA: [140, 98], armB: [150, 108], ev: 'plantFeet' },
+      // take-off: legs drive, toes push last, arms swing through, the body pitches into the dive
+      { t: 185, ph: 'takeoff', pel: ['N-119', 'F-88'], torso: 1.12, head: 0.72,
         fA: { toe: 'P', ang: 62 }, fB: { toe: 'P', ang: 62 }, c: { fA: 'floor', fB: 'floor' },
-        armA: [-24, -34], armB: [-18, -28], ev: 'takeoff' },
-      // dive: long and flat, hips rising above the shoulders, arms reaching for the top
-      { t: 280, ph: 'dive', air: true, pel: ['N-90', 'F-132'], torso: 1.5, head: 1.06,
-        legA: [176, 214, 174], legB: [182, 206, 166], armA: [14, 6], armB: [20, 12] },
-      // hands slap down a hand-width apart: body horizontal, hips above the shoulders, legs trailing high
-      { t: 340, ph: 'dive', air: true, vx: 1.0, pel: ['$plant-62', -62], torso: 1.88, head: 1.32,
+        armA: [36, 8], armB: [44, 14], ev: 'takeoff' },
+      // dive: long and flat, the legs trailing, arms reaching for the top
+      { t: 250, ph: 'dive', air: true, pel: ['N-88', 'F-122'], torso: 1.5, head: 1.06,
+        legA: [146, 192, 158], legB: [152, 188, 154], armA: [10, 2], armB: [16, 8] },
+      // hands slap down a hand-width apart: body flat, hips a little above the shoulders, legs trailing
+      { t: 310, ph: 'dive', air: true, vx: 1.0, pel: ['$plant-64', -46], torso: 1.7, head: 1.22,
         hA: ['$plant', -3], hB: ['$plantB', -3], c: { hA: 'top', hB: 'top' },
-        legA: [166, 222, 182], legB: [174, 214, 174], ev: 'plant' },
-      // block: arms push down and back, shoulders pass over the hands and rise, knees snap to the chest between the arms
-      { t: 450, ph: 'block', pel: ['$plant-40', -38], torso: 1.25, head: 0.82, hA: 'P', hB: 'P',
-        jLegA: [38, 140, -60], jLegB: [42, 136, -62], c: { hA: 'top', hB: 'top' } },
+        legA: [160, 212, 174], legB: [166, 206, 168], ev: 'plant' },
+      // block: the shoulders pass over the hands, the arms push, the knees snap to the chest between the arms (the hips
+      // still rising and moving on)
+      { t: 390, ph: 'block', pel: ['$plant-38', -52], torso: 1.5, head: 0.95, hA: 'P', hB: 'P',
+        jLegA: [42, 138, -84], jLegB: [46, 136, -86], c: { hA: 'top', hB: 'top' } },
     ];
     MOVES.kong = {
       name: 'kong', title: 'KONG VAULT', band: { rise: [60, 115], depth: [16, 140] }, ref: { rise: 90, depth: 100, speed: 400 },
-      vRef: 400, vMin: 240, tsClamp: [0.8, 1.35], kS: [0.6, 1.15],
+      vRef: 400, vMin: 240, tsClamp: [0.8, 1.35], kS: [0.6, 1.15], w0: 4,
       trigger: 'automatic: running (|vx| >= 0.6 VMAX) at an obstacle of rise 60..115 and depth <= 140. Start the move ' +
         'when the pelvis is 150 + 0.11 * speed px before the face (~194 px at 400 px/s): the last step is part of the move.',
-      start: { x: [-215, -165] }, end: { on: 'farFloor', v: [360, 0], vScale: true },
+      start: { x: [-215, -165] }, end: { on: 'farFloor', v: [375, 0], vScale: true },
       preview: { pose: 'run', x: -194 },
       adapt: kongAdapt,
       keys: [
         ...KONG_IN,
-        // release: the push sends him up; hands leave, heels pulled tight under the seat
-        { t: 510, ph: 'flight', air: true, pel: ['$plant+4', -48], torso: 0.78, head: 0.46,
-          jLegA: [38, 142, -62], jLegB: [42, 138, -64], armA: [20, -10], armB: [34, 0], ev: 'release' },
-        // still tucked while the feet pass the far edge, chest coming up, eyes on the landing
-        { t: 600, ph: 'flight', air: true, pel: ['R+0', -64], torso: 0.5, head: 0.3,
-          jLegA: [44, 136, -62], jLegB: [48, 132, -64], armA: [40, -6], armB: [60, 10] },
-        // past the far edge: open up, lead leg reaches for the floor, trail heel stays up under the seat
-        { t: 680, ph: 'flight', air: true, pel: ['R+30', 'G-100'], torso: 0.36, head: 0.2,
-          legA: [42, 84, 14], legB: [72, 206, 160], armA: [50, 0], armB: [110, 80] },
-        { t: 740, ph: 'flight', air: true, apex: 28, slide: [-4, 170], vx: 0.92, pel: ['R+44', 'G-80'], torso: 0.4, head: 0.22,
-          fA: ['R+62', 'G-4', 7], legB: [110, 196, 156], c: { fA: 'farFloor' }, armA: [70, 20], armB: [120, 96], ev: 'land' },
+        // release: the push sends him on, chest coming up, the hips swing through between the arms, heels under the seat
+        { t: 440, ph: 'flight', air: true, pel: ['$plant-4', -58], torso: 1.15, head: 0.7,
+          jLegA: [38, 140, -96], jLegB: [42, 138, -96], armA: [36, 0], armB: [50, 10], ev: 'release' },
+        // over the far edge still tucked, then the legs open at once: the lead leg reaches down for the floor, the trail
+        // heel stays under him
+        { t: 490, ph: 'flight', air: true, pel: ['R-8', -55], torso: 0.86, head: 0.5,
+          jLegA: [38, 140, -90], jLegB: [42, 138, -92], armA: [48, -4], armB: [80, 34] },
+        { t: 535, ph: 'flight', air: true, pel: ['R+14', -40], torso: 0.52, head: 0.3,
+          legA: [54, 98, 26], legB: [62, 186, 132], armA: [58, 2], armB: [106, 70] },
+        { t: 580, ph: 'flight', air: true, apex: 8, slide: [-4, 150], vx: 0.95, pel: ['R+32', 'G-86'], torso: 0.44, head: 0.26,
+          fA: ['R+50', 'G-4', 7], legB: [88, 200, 156], c: { fA: 'farFloor' }, armA: [68, 16], armB: [118, 92], ev: 'land' },
         // absorb on the lead leg and run out: the trail leg swings through
-        { t: 820, ph: 'land', pel: ['R+70', 'G-74'], torso: 0.38, head: 0.22, fA: 'P',
-          c: { fA: 'farFloor' }, legB: [60, 140, 60], armA: [118, 50], armB: [56, -36] },
-        { t: 910, ph: 'run', pel: ['R+102', 'G-78'], torso: 0.3, head: 0.18, legA: [118, 220, 175],
-          fB: ['R+110', 'G-4', 7], c: { fB: 'farFloor' }, armA: [52, -40], armB: [128, 48] },
+        { t: 660, ph: 'land', pel: ['R+60', 'G-77'], torso: 0.38, head: 0.22, fA: 'P',
+          c: { fA: 'farFloor' }, legB: [62, 140, 60], armA: [116, 52], armB: [54, -30] },
+        { t: 750, ph: 'run', pel: ['R+94', 'G-80'], torso: 0.3, head: 0.16, legA: [90, 204, 146],
+          fB: ['R+104', 'G-4', 7], c: { fB: 'farFloor' }, armA: [52, -40], armB: [128, 48] },
       ],
     };
 
     // ------------------------------------------------------------------ kongUp (deep box: land on top and keep running)
     MOVES.kongUp = {
       name: 'kongUp', title: 'KONG UP', band: { rise: [60, 115], depth: [140, 1e5] }, ref: { rise: 90, depth: 240, speed: 400 },
-      vRef: 400, vMin: 240, tsClamp: [0.8, 1.35], kS: [0.6, 1.15],
+      vRef: 400, vMin: 240, tsClamp: [0.8, 1.35], kS: [0.6, 1.15], w0: 4,
       trigger: 'automatic: running (|vx| >= 0.6 VMAX) at an obstacle of rise 60..115 deeper than 140. Start like the kong.',
-      start: { x: [-215, -165] }, end: { on: 'top', v: [340, 0], vScale: true },
+      start: { x: [-215, -165] }, end: { on: 'top', v: [360, 0], vScale: true },
       preview: { pose: 'run', x: -194 },
       adapt(ctx) { ctx.vars.plant = 14; ctx.vars.plantB = 10; },
       keys: [
         ...KONG_IN,
         // short hop forward onto the top: feet come through between the hands and reach for the surface
-        { t: 520, ph: 'hop', air: true, pel: ['$plant+14', -58], torso: 0.62, head: 0.36,
-          jLegA: [56, 124, -70], jLegB: [60, 120, -70], armA: [20, -20], armB: [40, -6], ev: 'release' },
-        { t: 600, ph: 'hop', air: true, apex: 6, slide: [-4, 80], vx: 0.9, pel: ['$plant+46', -54], torso: 0.56, head: 0.3,
-          fA: ['$plant+62', -4, 7], legB: [104, 214, 170], c: { fA: 'top' }, armA: [60, 10], armB: [100, 70], ev: 'land' },
-        { t: 690, ph: 'land', pel: ['$plant+80', -70], torso: 0.42, head: 0.22, fA: 'P',
-          c: { fA: 'top' }, legB: [60, 140, 60], armA: [118, 50], armB: [56, -36] },
-        { t: 780, ph: 'run', pel: ['$plant+112', -78], torso: 0.3, head: 0.18, legA: [118, 220, 175],
-          fB: ['$plant+120', -4, 6], c: { fB: 'top' }, armA: [52, -40], armB: [128, 48] },
+        { t: 450, ph: 'hop', air: true, pel: ['$plant+8', -60], torso: 0.7, head: 0.4,
+          jLegA: [56, 124, -66], jLegB: [60, 120, -68], armA: [24, -16], armB: [42, -4], ev: 'release' },
+        { t: 520, ph: 'hop', air: true, apex: 4, slide: [-4, 80], vx: 0.92, pel: ['$plant+42', -56], torso: 0.52, head: 0.3,
+          fA: ['$plant+58', -4, 7], legB: [104, 210, 166], c: { fA: 'top' }, armA: [60, 10], armB: [104, 72], ev: 'land' },
+        { t: 600, ph: 'land', pel: ['$plant+72', -73], torso: 0.4, head: 0.22, fA: 'P',
+          c: { fA: 'top' }, legB: [60, 140, 60], armA: [116, 52], armB: [54, -30] },
+        { t: 690, ph: 'run', pel: ['$plant+106', -79], torso: 0.3, head: 0.16, legA: [90, 204, 146],
+          fB: ['$plant+116', -4, 6], c: { fB: 'top' }, armA: [52, -40], armB: [128, 48] },
       ],
     };
 
@@ -2096,11 +2145,11 @@
         { t: 0, ph: 'start' },
         // counter-movement: dip, arms swing back, eyes up on the edge
         { t: 130, ph: 'load', pel: ['S+10', 'F-62'], torso: 0.36, head: 0.0, fA: 'P', fB: 'P',
-          c: { fA: 'floor', fB: 'floor' }, armA: [150, 112], armB: [142, 104] },
+          c: { fA: 'floor', fB: 'floor' }, armA: [130, 96], armB: [124, 90] },
         // push: legs and arms drive together, toes last
         { t: 230, ph: 'push', pel: ['S+20', 'F-90'], torso: 0.12, head: -0.08,
           fA: { toe: 'P', ang: 60 }, fB: { toe: 'P', ang: 60 }, c: { fA: 'floor', fB: 'floor' },
-          armA: [-74, -82], armB: [-68, -78], ev: 'takeoff' },
+          armA: [-50, -66], armB: [-44, -60], ev: 'takeoff' },
         // flight: long body, hands come up over the edge first
         { t: 330, ph: 'fly', air: true, pel: ['N-30', 'T+112'], torso: 0.1, head: -0.06,
           hA: [-1, -14], hB: [-4, -12], legA: [86, 96, 60], legB: [94, 104, 66] },
@@ -2123,22 +2172,28 @@
         'his hands within ~25 px of the top as he reaches the wall. Ends in the hang.',
       start: { x: [-330, -100] }, end: { on: 'hang', v: [0, 0], hold: true },
       preview: { pose: 'run', x: -220 },
+      // (motion pass: a committed launch leaning into it, a quicker flatter arc with both knees coming up, the feet find
+      // the wall a moment before the hands catch the edge, then a firm absorb that sinks a little past the hang and settles)
       keys: [
         { t: 0, ph: 'start' },
-        // one-foot take-off: far foot pushes off its toes, near knee drives up, both arms swing forward-up
-        { t: 110, ph: 'takeoff', ts: 'run', pel: ['S+36', 'F-84'], torso: 0.22, head: 0.0,
-          fB: { toe: 'P', ang: 40 }, c: { fB: 'floor' }, legA: [-6, 80, 40], armA: [-30, -50], armB: [-20, -40], ev: 'takeoff' },
-        // flight: reach long for the edge, knees come up toward the wall
-        { t: 260, ph: 'fly', air: true, pel: ['N-90', 'T+70'], torso: 0.24, head: -0.02,
-          legA: [-10, 90, 40], legB: [40, 120, 60], armA: [-42, -52], armB: [-36, -46] },
-        // contact: hands on the edge and the balls of the feet on the wall at the same instant; knees bent deep
-        // (they take the impact), shoulders back so the arms stay long
-        { t: 380, ph: 'fly', air: true, vx: 1.0, v: [90, 30], pel: [-48, 90], torso: 0.3, head: 0.06,
-          hA: [4, -3], hB: [2, -3], fA: [-16, { r: [150, 175], v: ['F-30', 128] }, -35],
+        // one-foot take-off: far foot pushes off its toes leaning in, near knee drives up, arms swing forward
+        { t: 100, ph: 'takeoff', ts: 'run', pel: ['S+50', 'F-80'], torso: 0.45, head: 0.18,
+          fB: { toe: 'P', ang: 46 }, c: { fB: 'floor' }, legA: [-4, 84, 44], armA: [-6, -28], armB: [4, -18], ev: 'takeoff' },
+        // flight: both knees come up toward the wall, the arms reach up for the edge
+        { t: 240, ph: 'fly', air: true, pel: ['N-92', 'T+78'], torso: 0.3, head: 0.08,
+          legA: [-18, 76, 36], legB: [24, 104, 56], armA: [-46, -58], armB: [-40, -52] },
+        // the balls of the feet land on the wall first (knees bent deep), the hands still coming over the top
+        { t: 330, ph: 'fly', air: true, vx: 1.12, v: [110, 10], pel: [-46, 92], torso: 0.2, head: 0.04,
+          fA: [-16, { r: [150, 175], v: ['F-30', 128] }, -35],
           fB: [-17, { r: [150, 175], v: ['F-4', 152] }, { r: [150, 175], v: [7, -20] }],
-          c: { hA: 'top', hB: 'top', fA: 'face', fB: 'face' }, ev: 'wallContact' },
-        // absorb: knees give, hips sink and settle into the hang
-        Object.assign({ t: 640, ph: 'settle', stop: true }, HANG),
+          c: { fA: 'face', fB: 'face' }, armA: [-62, -70], armB: [-58, -66], ev: 'wallContact' },
+        // ...then the hands hook the edge
+        { t: 372, ph: 'catch', pel: [-47, 94], torso: 0.32, head: 0.06, hA: [4, -3], hB: [2, -3], fA: 'P', fB: 'P',
+          c: { hA: 'top', hB: 'top', fA: 'face', fB: 'face' }, e: { hA: 'out2', hB: 'out2' }, ev: 'grab' },
+        // absorb: knees and arms give, the hips sink a little past the hang, then settle into it
+        { t: 450, ph: 'settle', pel: [-49, 98.5], torso: 0.6, head: 0.14, hA: 'P', hB: 'P', fA: 'P', fB: 'P',
+          c: { hA: 'top', hB: 'top', fA: 'face', fB: 'face' } },
+        Object.assign({ t: 600, ph: 'settle', stop: true }, HANG),
       ],
     };
 
@@ -2163,16 +2218,16 @@
           c: { hA: 'top', hB: 'top', fA: 'face', fB: 'face' } },
         // kick + pull: upper foot drives into the wall, lats fire (elbows down the wall), the lower leg kicks back
         { t: 330, ph: 'pull', pel: [-49.5, 67.5], torso: 0.3, head: 0.0, hA: 'P', hB: 'P', fA: 'P',
-          legB: [110, 200, 160], c: { hA: 'top', hB: 'top', fA: 'face' }, ev: 'kick' },
+          legB: [100, 160, 120], c: { hA: 'top', hB: 'top', fA: 'face' }, ev: 'kick' },
         // chest to the edge: elbows tucked at the ribs (the transition); the lower leg circles forward and up
         { t: 460, ph: 'pull', pel: [-40.7, 42], torso: 0.38, head: 0.14, hA: 'P', hB: 'P',
-          legA: [92, 96, 70], legB: [70, 150, 100], c: { hA: 'top', hB: 'top' } },
+          legA: [88, 132, 100], legB: [70, 150, 100], c: { hA: 'top', hB: 'top' } },
         // over: the chest goes over the edge and the arms press to lock-out; hips high and back, far knee up the face
         { t: 640, ph: 'press', pel: [-34, -30], torso: 1.15, head: 0.7, hA: 'P', hB: 'P',
-          legA: [100, 106, 72], legB: [45, 150, 100], c: { hA: 'top', hB: 'top' }, ev: 'press' },
+          legA: [86, 148, 110], legB: [45, 150, 100], c: { hA: 'top', hB: 'top' }, ev: 'press' },
         // far foot on the top beside the hands
         { t: 760, ph: 'foot', pel: [-18, -20], torso: 1.0, head: 0.62, hA: 'P', hB: 'P', fB: [6, -4, 7],
-          legA: [100, 104, 72], c: { hA: 'top', hB: 'top', fB: 'top' }, e: { fB: 'out2' }, ev: 'foot' },
+          legA: [80, 150, 110], c: { hA: 'top', hB: 'top', fB: 'top' }, e: { fB: 'out2' }, ev: 'foot' },
         ...STAND_UP(960, 6),
       ],
     };
@@ -2219,16 +2274,16 @@
         { t: 0, ph: 'start' },
         // load: hips back and down, arms swing back hard, eyes on the target
         { t: 160, ph: 'load', pel: ['S+4', 'F-58'], torso: 0.56, head: 0.3, fA: 'P', fB: 'P',
-          c: { fA: 'floor', fB: 'floor' }, armA: [160, 122], armB: [154, 116] },
+          c: { fA: 'floor', fB: 'floor' }, armA: [134, 102], armB: [128, 96] },
         // push: arms swing through to the front, hips extend, toes last
         { t: 260, ph: 'push', pel: ['S+16', 'F-90'], torso: 0.28, head: 0.16,
           fA: { toe: 'P', ang: 62 }, fB: { toe: 'P', ang: 62 }, c: { fA: 'floor', fB: 'floor' },
-          armA: [-40, -52], armB: [-34, -46], ev: 'takeoff' },
+          armA: [-20, -40], armB: [-14, -34], ev: 'takeoff' },
         // flight: knees come up so the feet clear the edge, arms forward for the stick
         { t: 420, ph: 'fly', air: true, pel: ['N-40', -72], torso: 0.32, head: 0.24,
           jLegA: [60, 128, -76], jLegB: [64, 124, -78], armA: [-14, -30], armB: [-6, -22] },
         // land: balls of both feet on the top, heels hanging off, knees and hips fold, arms forward (counterweight)
-        { t: 560, ph: 'fly', air: true, apex: 12, pel: ['N-10', -58], torso: 0.58, head: 0.36,
+        { t: 560, ph: 'fly', air: true, apex: 5, pel: ['N-10', -58], torso: 0.58, head: 0.36,
           fA: { toe: ['$toe', -2], ang: -10 }, fB: { toe: ['$toe-2', -2], ang: -10 }, c: { fA: 'top', fB: 'top' },
           armA: [-4, -18], armB: [4, -10], ev: 'land' },
         { t: 680, ph: 'absorb', pel: ['N-12', -50], torso: 0.7, head: 0.42, fA: 'P', fB: 'P',
@@ -2245,38 +2300,41 @@
       vRef: 200, kS: [0, 1.5],
       trigger: 'jump flick + sideways push toward the wall (read().jump.side) within ~130 px of a THIN wall. The knees tuck ' +
         'past the top, the legs shoot out over it while the near hand plants behind the hips and pushes; lands on the far side.',
-      start: { x: [-130, -40] }, end: { on: 'farFloor', v: [220, 0] },
+      start: { x: [-130, -40] }, end: { on: 'farFloor', v: [230, 0] },
       preview: { pose: 'walk', x: -96 },
       adapt(ctx) { ctx.vars.hand = clamp(ctx.depth * 0.5, 4, ctx.depth - 3); },
+      // (motion pass: a speed vault that flows - the knees come up and through, the hips pass low over the wall still
+      // moving on while the near hand plants and pushes, the legs together reach out over the far side and down for the
+      // landing; no pause sitting over the wall)
       keys: [
         { t: 0, ph: 'start' },
-        { t: 140, ph: 'load', pel: ['S+10', 'F-64'], torso: 0.44, head: 0.2, fA: 'P', fB: 'P',
-          c: { fA: 'floor', fB: 'floor' }, armA: [150, 110], armB: [144, 104] },
-        // take-off: legs drive, near arm swings toward the top, far arm up, the body starts to sit back
-        { t: 240, ph: 'takeoff', pel: ['S+24', 'F-90'], torso: 0.1, head: 0.1,
+        { t: 130, ph: 'load', pel: ['S+12', 'F-66'], torso: 0.46, head: 0.22, fA: 'P', fB: 'P',
+          c: { fA: 'floor', fB: 'floor' }, armA: [130, 96], armB: [124, 92] },
+        // take-off: legs drive, near arm swings forward toward the top, the body starts to lean back
+        { t: 225, ph: 'takeoff', pel: ['S+30', 'F-92'], torso: 0.12, head: 0.1,
           fA: { toe: 'P', ang: 62 }, fB: { toe: 'P', ang: 62 }, c: { fA: 'floor', fB: 'floor' },
-          armA: [-20, -30], armB: [-50, -66], ev: 'takeoff' },
-        // knees up tight while the feet pass the top
-        { t: 340, ph: 'tuck', air: true, pel: ['N-30', -24], torso: 0.04, head: 0.04,
-          jLegA: [48, 136, -60], jLegB: [52, 132, -62], armA: [40, 20], armB: [-70, -84] },
-        // over: hips above the wall, legs shoot out long over the far side, he sits back
-        { t: 420, ph: 'over', air: true, pel: ['R+0', -24], torso: -0.3, head: -0.04,
-          legA: [-6, 2, -36], legB: [2, 10, -30], armA: [64, 40], armB: [-100, -116] },
-        // near hand plants on the top behind the hips, arm straight
-        { t: 470, ph: 'over', air: true, apex: 30, pel: ['R+2', -6], torso: -0.3, head: -0.04,
-          hA: ['$hand', -3], c: { hA: 'top' }, legA: [10, 24, -20], legB: [16, 30, -14], armB: [-70, -90], ev: 'plant' },
-        // push off the top: torso comes upright, legs drop toward the far floor
-        { t: 560, ph: 'push', pel: ['R+14', 2], torso: -0.1, head: 0.04, hA: 'P',
-          legA: [48, 60, 0], legB: [58, 76, 10], c: { hA: 'top' }, armB: [-30, -50] },
-        { t: 660, ph: 'drop', air: true, pel: ['R+52', 'G-90'], torso: 0.16, head: 0.14,
-          legA: [70, 90, 20], legB: [84, 104, 30], armA: [60, 10], armB: [10, -30], ev: 'release' },
-        { t: 760, ph: 'drop', air: true, apex: 0, pel: ['R+66', 'G-80'], torso: 0.24, head: 0.18,
-          fA: ['R+76', 'G-4', 10], fB: ['R+64', 'G-4', 10], c: { fA: 'farFloor', fB: 'farFloor' },
+          armA: [0, -20], armB: [-14, -28], ev: 'takeoff' },
+        // knees up tight while the feet pass the top, the near hand reaching for it
+        { t: 330, ph: 'tuck', air: true, pel: ['N-30', -24], torso: 0.04, head: 0.04,
+          jLegA: [48, 136, -60], jLegB: [52, 132, -62], armA: [44, 26], armB: [12, -10] },
+        // over: the hips pass over the wall moving on, the legs open out over the far side, he leans back
+        { t: 405, ph: 'over', air: true, pel: ['R+2', -24], torso: -0.56, head: -0.16,
+          legA: [-10, -4, -40], legB: [-2, 4, -34], armA: [70, 46], armB: [26, 4] },
+        // the near hand plants behind the hips, the legs reaching down past the far side
+        { t: 450, ph: 'over', air: true, apex: 12, pel: ['R+8', -6], torso: -0.62, head: -0.16,
+          hA: ['$hand', -3], c: { hA: 'top' }, legA: [6, 16, -26], legB: [12, 22, -20], armB: [34, 12], ev: 'plant' },
+        // push off the top: the hand drives, the torso comes up, the legs reach down for the landing
+        { t: 515, ph: 'push', pel: ['R+24', 2], torso: -0.1, head: 0.04, hA: 'P',
+          legA: [48, 64, 4], legB: [58, 78, 14], c: { hA: 'top' }, armB: [42, 16] },
+        { t: 590, ph: 'drop', air: true, pel: ['R+50', 'G-88'], torso: 0.14, head: 0.12,
+          legA: [62, 104, 36], legB: [74, 118, 46], armA: [60, 10], armB: [36, 0], ev: 'release' },
+        { t: 670, ph: 'drop', air: true, apex: 0, pel: ['R+62', 'G-80'], torso: 0.22, head: 0.16,
+          fA: ['R+74', 'G-4', 10], fB: ['R+60', 'G-4', 10], c: { fA: 'farFloor', fB: 'farFloor' },
           armA: [50, 0], armB: [30, -10], ev: 'land' },
-        { t: 880, ph: 'land', pel: ['R+76', 'G-66'], torso: 0.42, head: 0.28, fA: 'P', fB: 'P',
+        { t: 760, ph: 'land', pel: ['R+74', 'G-70'], torso: 0.36, head: 0.24, fA: 'P', fB: 'P',
           c: { fA: 'farFloor', fB: 'farFloor' }, armA: [40, -6], armB: [60, 10] },
-        { t: 1040, ph: 'run', pel: ['R+98', 'G-80'], torso: 0.2, head: 0.1, fA: 'P',
-          c: { fA: 'farFloor' }, legB: [70, 140, 60], armA: [110, 80], armB: [60, 20] },
+        { t: 880, ph: 'run', pel: ['R+98', 'G-80'], torso: 0.22, head: 0.1, fA: 'P',
+          c: { fA: 'farFloor' }, legB: [90, 204, 146], armA: [116, 52], armB: [54, -30] },
       ],
     };
 
@@ -2299,36 +2357,37 @@
         P.aA = armRel(P.th, -20 * D2R, -40 * D2R); P.aB = armRel(P.th, 0, -20 * D2R);
         return P;
       },
+      // (motion pass: a real shoulder roll that keeps his speed - he dives forward and down, the leading hand and forearm
+      // then the shoulder meet the floor, the head is tucked in against the chest (never on the floor), the knees stay
+      // at the chest and the body rolls round its back as one ball onto the seat and the feet, straight up into the run.
+      // The hips stay low: the inverted moment is short and compact, not a headstand)
       keys: [
         { t: 0, ph: 'start' },
-        { t: 60, ph: 'touch', pel: [-4, -72], torso: 0.4, head: 0.3, fA: [6, -9, 26], fB: [-4, -9, 26],
-          c: { fA: 'floor', fB: 'floor' }, armA: [-10, -30], armB: [10, -10], ev: 'land' },
-        // absorb and dive: hips sink, chest goes over the knees, arms reach for the floor ahead
-        { t: 160, ph: 'dive', ts: 'run', pel: [14, -42], torso: 1.15, head: 0.85, fA: { toe: 'P', ang: 40 }, fB: { toe: 'P', ang: 40 },
-          c: { fA: 'floor', fB: 'floor' }, armA: [56, 30], armB: [62, 40] },
-        // hands land under the shoulders, feet push off
-        { t: 230, ph: 'hands', ts: 'run', pel: [26, -46], torso: 1.6, head: 1.12, hA: [66, -3], hB: [60, -3],
-          fA: { toe: 'P', ang: 70 }, fB: { toe: 'P', ang: 70 }, c: { hA: 'floor', hB: 'floor', fA: 'floor', fB: 'floor' }, ev: 'hands' },
-        // over: arms bend and take the weight, chin tucked to the chest, hips go up and over, knees to the chest
-        { t: 300, ph: 'over', ts: 'run', pel: [32.3, -69.4], torso: 2.3, head: 2.85, hA: 'P', hB: 'P',
-          jLegA: [40, 140, -60], jLegB: [44, 136, -62], c: { hA: 'floor', hB: 'floor' } },
-        { t: 370, ph: 'over', ts: 'run', pel: [76, -88], torso: PI, head: PI + 0.55, hA: 'P', hB: 'P',
-          jLegA: [36, 142, -60], jLegB: [40, 138, -62], c: { hA: 'floor', hB: 'floor' } },
-        { t: 410, ph: 'over', ts: 'run', pel: [110, -67.9], torso: 3.75, head: 4.35, hA: 'P', hB: 'P',
-          jLegA: [38, 142, -60], jLegB: [42, 138, -62], c: { hA: 'floor', hB: 'floor' } },
-        // upper back lands (head tucked = up), hands come off
-        { t: 450, ph: 'back', ts: 'run', pel: [131.3, -32.4], torso: 4.3, head: 4.9,
-          jLegA: [40, 140, -60], jLegB: [44, 136, -62], armA: [-20, -40], armB: [0, -20], ev: 'back' },
-        { t: 510, ph: 'back', ts: 'run', pel: [134, -9], torso: 3 * PI / 2, head: 3 * PI / 2 + 0.58,
-          jLegA: [42, 138, -60], jLegB: [46, 134, -62], armA: [-40, -60], armB: [-20, -40] },
-        // rock onto the seat: feet plant under the hips, arms reach for the knees
-        { t: 580, ph: 'seat', ts: 'run', pel: [152, -9], torso: 5.6, head: 5.9, fA: [186, -4, 7], fB: [180, -4, 7],
-          c: { fA: 'floor', fB: 'floor' }, armA: [-10, -30], armB: [4, -16], ev: 'feet' },
-        // up: hips leave the floor over the feet, chest forward
-        { t: 660, ph: 'up', ts: 'run', pel: [176, -40], torso: TAU + 0.75, head: TAU + 0.5, fA: 'P', fB: 'P',
-          c: { fA: 'floor', fB: 'floor' }, armA: [20, -20], armB: [40, -6] },
-        { t: 800, ph: 'run', ts: 'run', pel: [208, -76], torso: TAU + 0.32, head: TAU + 0.2, fA: 'P',
-          c: { fA: 'floor' }, legB: [60, 140, 60], armA: [118, 50], armB: [56, -36] },
+        { t: 60, ph: 'touch', pel: [-8, -70], torso: 0.5, head: 0.32, fA: [6, -9, 26], fB: [-4, -9, 26],
+          c: { fA: 'floor', fB: 'floor' }, armA: [22, -8], armB: [38, 6], ev: 'land' },
+        // absorb and dive: hips sink and go forward, the chest over the knees, both arms reaching for the floor ahead
+        { t: 128, ph: 'dive', ts: 'run', pel: [20, -46], torso: 1.12, head: 1.2, fA: { toe: 'P', ang: 40 }, fB: { toe: 'P', ang: 40 },
+          c: { fA: 'floor', fB: 'floor' }, armA: [62, 34], armB: [70, 42] },
+        // the leading hand and forearm meet the floor ahead, the head tucks, the feet push off
+        { t: 184, ph: 'hands', ts: 'run', pel: [42, -45], torso: 1.62, head: 3.12, hA: [84, -3], hB: [78, -3],
+          fA: { toe: 'P', ang: 72 }, fB: { toe: 'P', ang: 72 }, c: { hA: 'floor', hB: 'floor', fA: 'floor', fB: 'floor' }, ev: 'hands' },
+        // the shoulder comes down past the hands, the knees come to the chest, the arms fold in
+        { t: 244, ph: 'over', ts: 'run', pel: [62, -55], torso: 2.4, head: 2.4 + 2.4,
+          jLegA: [44, 136, -66], jLegB: [48, 132, -68], jArmA: [128, 118], jArmB: [122, 112] },
+        // over the shoulder blade: a tight ball, the hips only a little above it, the head folded in
+        { t: 318, ph: 'over', ts: 'run', pel: [86, -61], torso: PI, head: PI + 2.25,
+          jLegA: [32, 142, -70], jLegB: [36, 138, -72], jArmA: [124, 116], jArmB: [118, 110], ev: 'back' },
+        // round the back toward the opposite hip
+        { t: 386, ph: 'back', ts: 'run', pel: [108, -44], torso: 4.15, head: 4.15 + 1.9,
+          jLegA: [34, 140, -68], jLegB: [38, 136, -70], jArmA: [120, 112], jArmB: [114, 106] },
+        // onto the seat: the feet come down under him, the arms reach forward for the get-up
+        { t: 480, ph: 'seat', ts: 'run', pel: [138, -13], torso: 5.62, head: 5.62 + 0.7, fA: [160, -4, 7], fB: [154, -4, 7],
+          c: { fA: 'floor', fB: 'floor' }, armA: [34, 4], armB: [46, 14], ev: 'feet' },
+        // up: hips leave the floor over the feet, chest forward, driving into the run
+        { t: 570, ph: 'up', ts: 'run', pel: [162, -40], torso: TAU + 0.72, head: TAU + 0.5, fA: 'P', fB: 'P',
+          c: { fA: 'floor', fB: 'floor' }, armA: [22, -18], armB: [42, -4] },
+        { t: 670, ph: 'run', ts: 'run', pel: [194, -76], torso: TAU + 0.32, head: TAU + 0.2, fA: 'P',
+          c: { fA: 'floor' }, legB: [90, 204, 146], armA: [116, 52], armB: [54, -30] },
       ],
     };
 
@@ -2567,11 +2626,20 @@
     const spd = Math.abs(vx), sp = spd / VMAX;
     gaitAmt = clamp(spd / 25, 0, 1); runB = smooth((sp - 0.2) / 0.8); sprintB = smooth((sp - 0.65) / 0.35);
     shiftX = bodyShift(); base = px[PELV] - shiftX;
-    // the gait picks up with the foot that is down standing, the other swinging
-    if (c.fB && !c.fA) phi = 0.58; else phi = 0.08;
-    // the hips settle to the gait's height on the landing spring, the feet stay put for a moment
+    // the gait picks up where the move's legs are: the planted foot (the front one if both are down) is that far
+    // through its stance, the other one swinging
+    const fiDown = c.fA && c.fB ? ((px[AA] - px[AB]) * face >= 0 ? 0 : 1) : c.fB ? 1 : c.fA ? 0 : -1;
+    if (fiDown < 0) phi = 0.08;
+    else {
+      const D = contactD, L = clamp(spd / Math.max(cad, 0.3) * D, -60, 160);
+      const xr = ((fiDown ? px[AB] : px[AA]) - base) * face;
+      const u = L > 8 ? clamp((tdX(L, runB) - xr) / L, 0, 0.8) : 0.1;
+      phi = (u * D + (fiDown ? 0.5 : 0)) % 1;
+    }
+    // the hips settle to the gait's height on the landing spring, the planted feet stay put for a moment
     jT = 0; lh = -py[PELV] - g; lv = -(py[PELV] - oy[PELV]) / DT; jst = 4; landJudgeT = 0; jCool = 0.12;
     landHold = 1; holdX[0] = px[AA]; holdX[1] = px[AB]; landHoldDur = spd > 60 ? 0.08 : 0.25;
+    holdW[0] = fiDown < 0 || c.fA ? 1 : 0; holdW[1] = fiDown < 0 || c.fB ? 1 : 0;
     graceT = GRACE; leanArmed = false; overT = 0; catchT = 0; catchCount = 0;
     startBlend(0.12);
   }
@@ -2581,7 +2649,7 @@
     pk = null;
     phase = 'up'; strength = 1;
     for (let i = 0; i < N; i++) { ox[i] = px[i] - vx * DT; oy[i] = py[i] - vy * DT; }
-    supS = g; startDrop();
+    supS = g; startDrop(); jDrop = false;   // (off a hold the arms keep the plain flight pose)
   }
   // whatever went wrong (blocked, knocked off the path): he goes limp from here
   function pkAbort() {
@@ -2591,12 +2659,14 @@
   }
 
   // the physics step of a move: the targets from the plan, the muscles, the world
+  // (returns false when the move handed over to the gait / the air / a fall this step: the caller runs that step then,
+  // so the body never stands still for a step at a hand-over)
   function moveStep(dt) {
     pk.t += dt;
     pkInputs(dt);
-    if (!pk) return;
+    if (!pk) return false;
     const s = pkSample(pk.t * 1000);
-    if (!pk.hold && s.done) { pkEnd(); if (!pk || phase !== 'up' || jst === 3) return; }
+    if (!pk.hold && s.done) { pkEnd(); if (!pk || phase !== 'up' || jst === 3) return false; }
     else if (!pk.hold && pk.depth <= THIN_D && (pk.name === 'mantleLow' || pk.name === 'mantleHigh') && s.phase === 'drive') {
       pkDone(pk.name, true); pkHold('balance');
     }
@@ -2637,12 +2707,12 @@
     else for (let i = 0; i < N; i++) if (contact[i]) { const v = px[i] - ox[i]; ox[i] = px[i] - v * (1 - FRIC[i]); }
     for (let i = 0; i < N; i++) if (!Number.isFinite(px[i]) || !Number.isFinite(py[i]) || Math.abs(px[i] - px[PELV]) > 400) {
       const x0 = Number.isFinite(px[PELV]) ? px[PELV] : 0;
-      pk = null; resetPose(x0); vCmd = 0; vAct = 0; aCmd = 0; phase = 'up'; strength = 1; fallDir = null; jst = 0; return;
+      pk = null; resetPose(x0); vCmd = 0; vAct = 0; aCmd = 0; phase = 'up'; strength = 1; fallDir = null; jst = 0; return true;
     }
     // knocked well off the path for a while: he lets go
     const off = Math.hypot(px[PELV] - tx[PELV], py[PELV] - ty[PELV]);
     pk.offT = off > 45 ? pk.offT + dt : Math.max(0, pk.offT - dt * 2);
-    if (pk.offT > 0.25) { pkAbort(); return; }
+    if (pk.offT > 0.25) { pkAbort(); return true; }
     const vx = (px[PELV] - ox[PELV]) / dt;
     vAct += (vx - vAct) * Math.min(1, dt * 10);
     vCmd = vAct; aCmd = 0;                  // (the HUD's speed is his real speed during a move)
@@ -2653,6 +2723,7 @@
     const bal = pk.hold === 'balance' ? clamp(Math.abs(pk.tilt || 0) / 0.85, 0, 1) : 0.2;
     balance += (bal - balance) * Math.min(1, dt * 10);
     pkEvents();
+    return true;
   }
   // dust where a hand or foot is planted as a move puts it down
   function pkEvents() {
@@ -2703,11 +2774,12 @@
       if (fall || Math.abs(input.mx) > 0.25) {
         const dir = fall ? fall : sgn(input.mx * pk.face);
         // off that side: a little hop out clear of the top, then the drop (facing the way he goes)
-        const vx = pk.face * dir * (fall ? 150 : 170 + 60 * Math.min(1, Math.abs(input.mx)));
+        // (tipping off, the hop is a little bigger so the feet clear the narrow top instead of catching on it)
+        const vx = pk.face * dir * (fall ? 190 : 170 + 60 * Math.min(1, Math.abs(input.mx)));
         if (dir < 0) { face = -face; flipT = 0.3; }
         pkDone('balance', !fall);
         thinGrace = 0.5;
-        pkToAir(vx, -140);
+        pkToAir(vx, fall ? -200 : -140);
       }
     }
   }
@@ -3020,7 +3092,7 @@
     return getState();
   }
   function startDrop() {
-    jst = 3; jT = 0; jPow = 0.25; jGoalH = 0; jV0 = 0; jSwing = -1; jQueue = 0;
+    jst = 3; jT = 0; jPow = 0.25; jGoalH = 0; jV0 = 0; jSwing = -1; jQueue = 0; jDrop = true;
     catchT = 0; catchCount = 0; stopState = 0; stopT = 0; hardT = 0; landC = 0; landHold = 0;
     const [, cyc, vcx] = comVel();
     jVx = vcx; jComOff = -cyc + py[PELV];
@@ -4233,10 +4305,11 @@
     if (dropGuard > 0) dropGuard = input.cy <= -0.35 ? 0.2 : dropGuard - dt;
     thinGrace = Math.max(0, thinGrace - dt); catNo = Math.max(0, catNo - dt);
     pkTriggers();
-    if (pk) { moveStep(dt); return; }
+    if (pk && moveStep(dt)) return;
     if (jst === 1 || jst === 2) {
       jT += dt;
-      if (jst === 1 && jT >= jLoadDur) { jst = 2; jT = 0; jH0 = -py[PELV]; jPushLean0 = torsoAngle() * face; startBlend(0.03); }
+      // (the push starts from the hip height above the surface he stands on: a jump off a box top isn't yanked upward)
+      if (jst === 1 && jT >= jLoadDur) { jst = 2; jT = 0; jH0 = -py[PELV] - supS; jPushLean0 = torsoAngle() * face; startBlend(0.03); }
       else if (jst === 2 && jT >= jPushDur) release();
     }
     if (jst === 3) { airStep(dt); return; }
@@ -4342,8 +4415,8 @@
     const fwdG = Math.max(0, relG), backG = Math.max(0, -relG);
     // low hips take shorter, quicker steps
     strideK = 0.35 + 0.65 * clamp(hipTarget() / STAND_H, 0.5, 1.1);
-    cad = (0.6 + 0.75 * Math.pow(s, 0.7)) * (1 - 0.14 * relG) / strideK * (1 + 0.25 * stumbleAmt) * (1 - 0.8 * skidAmt);
-    contactD = clamp(0.62 - 0.30 * runB - 0.06 * sprintB + 0.05 * backG - 0.03 * fwdG, 0.26, 0.68);
+    cad = (0.6 + 0.75 * Math.pow(s, 0.7) + 0.33 * runB * runB * (1 - 0.6 * sprintB)) * (1 - 0.14 * relG) / strideK * (1 + 0.25 * stumbleAmt) * (1 - 0.8 * skidAmt);
+    contactD = clamp(lerp(0.62, 0.36, smooth(runB / 0.7)) - 0.085 * sprintB + 0.05 * backG - 0.03 * fwdG, 0.24, 0.68);
     lift = lerp(6 + 22 * s, 28, runB) * (1 + 0.3 * sprintB) * (1 + 0.25 * fwdG - 0.3 * backG) * (1 - 0.3 * crouch);
     if (gaitAmt > 0.02) phi = (phi + cad * dt) % 1;
 
@@ -4608,7 +4681,7 @@
   function getState() {
     const hipY = -py[PELV];
     // crouch from the actual hip height, ignoring the normal dip of a running gait
-    const ref = STAND_H - gaitAmt * (runB * 5 + (1 - runB) * 1.1);
+    const ref = STAND_H - gaitAmt * (runB * 2 + (1 - runB) * 1.1);
     const crouch = hipLP <= ref ? (ref - hipLP) / (STAND_H * CROUCH_DROP) : -(hipLP - ref) / TALL_RISE;
     return {
       // v4: 'walk' | 'fight' (the old gait word is in `gait`, the stick's label in `moveMode`)
@@ -4642,9 +4715,17 @@
   }
 
   // ---------- rendering ----------
+  // Drawing only: reads the sim, never changes it. Each frame shows the body INTERPOLATED between the last two
+  // 120 Hz physics states (rpx/rpy = before the last step, kept by frame(); px/py = after it), so motion is even
+  // at 60, 90, 120 or 144 Hz. Static art (sky, parallax layers, ground, the obstacle faces in world.js) is
+  // pre-rendered into offscreen canvases at the backing-store resolution and blitted unscaled at whole device
+  // pixels: nearly free even for a CPU rasterizer, where big gradient fills and scaled or sub-pixel blits are what
+  // cost. The backing-store resolution steps down when frames run long and back up when there is headroom.
   const canvas = document.getElementById('stage');
-  const ctx = canvas ? canvas.getContext('2d') : null;
+  const ctx = canvas ? canvas.getContext('2d', { alpha: false }) : null;
   let W = 0, H = 0, dpr = 1, camX = 0, camY = 0, camB = 0;
+  const rpx = new Float64Array(N), rpy = new Float64Array(N);   // the state before the last physics step
+  const ipx = new Float64Array(N), ipy = new Float64Array(N);   // the pose drawn this frame
   // the height the view is based on (world px above the floor): the surface he is on; a move or a hang by his hips;
   // in the air it only comes down (after him, off a ledge), never up with a jump
   function camBaseGoal() {
@@ -4658,142 +4739,757 @@
     return supS;
   }
   const trail = [];             // ghost silhouettes while flying fast: { x, y, age }
-  let trailTick = 0, lastRender = 0;
-  const reduceMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  let trailT = 0, lastRender = 0;
+  const motionMQ = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const reduceMotion = () => !!(motionMQ && motionMQ.matches);
+  const urlQ = (() => { try { return new URLSearchParams(location.search); } catch (e) { return null; } })();
 
+  // ---- resolution: backing store = CSS size x dpr. levels[0] is the device's own ratio, at most 2 (a 3x store
+  // costs 2.25x the pixels of 2x for little visible gain); lower levels trade sharpness for speed. ?rs=1.5 pins one.
+  const rsPin = urlQ && Number(urlQ.get('rs')) >= 0.3 ? Math.min(Number(urlQ.get('rs')), 4) : 0;
+  let levels = [1], lvl = 0;
+  function setLevels() {
+    const d = rsPin || clamp(window.devicePixelRatio || 1, 0.5, 2);
+    levels = [d];
+    if (!rsPin) for (const r of [1.75, 1.5, 1.25, 1, 0.85, 0.7]) if (r < d - 0.06) levels.push(r);
+    lvl = Math.min(lvl, levels.length - 1);
+  }
   function resize() {
     if (!canvas) return;
     const r = canvas.parentElement.getBoundingClientRect();
-    dpr = Math.min(window.devicePixelRatio || 1, 3);
+    setLevels();
+    dpr = levels[lvl];
     W = Math.max(1, Math.round(r.width)); H = Math.max(1, Math.round(r.height));
-    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    const bw = Math.max(1, Math.round(W * dpr)), bh = Math.max(1, Math.round(H * dpr));
+    if (canvas.width !== bw) canvas.width = bw;
+    if (canvas.height !== bh) canvas.height = bh;
     canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  }
+
+  // ---- frame pacing: stats for the FPS readout, and the resolution controller. It judges whole one-second windows
+  // (never the frames right after a switch): under ~56 fps it steps the resolution down (far under: straight to about
+  // the scale the shortfall suggests), and after a few windows at 58+ fps it tries one step up (a try that fails
+  // doubles the wait before the next one). A switch is prepared over a few frames (setLevel / ensureGfx), no hitch.
+  const perf = { fps: 0, ms: 0, js: 0, t: 0, n: 0, hist: new Float32Array(96), hi: 0 };
+  const QC = { wt: 0, wn: 0, good: 0, wait: 3, phase: 0, before: 0, hold: 0, quiet: 0, probeT: -1e9, upTo: -1 };
+  const bootMs = performance.now();
+  function pace(nowMs, dtMs, jsMs) {
+    perf.hist[perf.hi] = dtMs; perf.hi = (perf.hi + 1) % perf.hist.length;
+    perf.js += (jsMs - perf.js) * 0.05;
+    perf.t += dtMs; perf.n++;
+    if (perf.t >= 500) { perf.fps = perf.n * 1000 / perf.t; perf.ms = perf.t / perf.n; perf.t = 0; perf.n = 0; }
+    if (rsPin || !(dtMs > 0) || dtMs > 250 || nowMs - bootMs < 1500 || stage || nowMs < QC.quiet) { QC.wt = 0; QC.wn = 0; return; }
+    QC.wt += dtMs; QC.wn++;
+    if (QC.wt < 1000) return;
+    const fps = QC.wn * 1000 / QC.wt;
+    QC.wt = 0; QC.wn = 0;
+    if (QC.phase === 1) {                       // the first window after a step down
+      QC.phase = 0;
+      // no gain at all, with rock-steady frames: a display slower than ~56 Hz, not a slow device; go back up
+      if (fps < QC.before * 1.03 && lvl > 0 && steadyFrames()) { QC.hold = nowMs + 30000; setLevel(lvl - 1); return; }
+    }
+    if (fps < 56.5) {
+      QC.good = 0;
+      if (lvl < levels.length - 1 && nowMs > QC.hold) {
+        if (nowMs - QC.probeT < 15000) QC.wait = Math.min(QC.wait * 2, 32);   // the last step up didn't hold
+        QC.phase = 1; QC.before = fps;
+        let to = lvl + 1;              // far too slow: straight to about the scale the shortfall suggests
+        if (fps < 38) { const want = levels[lvl] * Math.sqrt(Math.max(fps, 5) / 60); while (to < levels.length - 1 && levels[to] > want) to++; }
+        setLevel(to);
+      }
+    } else {
+      if (QC.phase === 2) QC.phase = 0;
+      if (lvl === QC.upTo && nowMs - QC.probeT > 20000) { QC.wait = 3; QC.upTo = -1; }   // the last step up has held
+      QC.good = fps >= 58.5 ? QC.good + 1 : 0;
+      if (QC.good >= QC.wait && lvl > 0) { QC.good = 0; QC.phase = 2; QC.probeT = nowMs; QC.upTo = lvl - 1; setLevel(lvl - 1); }
+    }
+  }
+  function steadyFrames() {    // the last ~96 frame intervals all about the same length
+    const a = Array.from(perf.hist).filter(v => v > 0).sort((x, y) => x - y);
+    return a.length > 40 && a[Math.floor(a.length * 0.9)] - a[Math.floor(a.length * 0.1)] < 2.5;
+  }
+  function setLevel(i) {
+    i = clamp(i, 0, levels.length - 1);
+    if (i === lvl || !canvas) { stage = null; return; }
+    const G0 = Math.round(H * 0.7), bs = clamp((G0 * 0.6) / 170, 0.5, 2.4), T = {};
+    stage = { lvl: i, size: `${W}x${H}`, T, jobs: gfxJobs(T, levels[i], G0, bs) };
+  }
+
+  // FPS readout: backtick toggles it, ?fps starts with it on
+  let showFps = !!(urlQ && urlQ.has('fps'));
+  addEventListener('keydown', (e) => {
+    if (e.code !== 'Backquote' && e.key !== '`') return;
+    const t = e.target, tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+    if (!e.repeat) showFps = !showFps;
+  });
+  function drawFps() {
+    const txt = `${Math.round(perf.fps)} fps · ${perf.ms.toFixed(1)} ms · js ${perf.js.toFixed(1)} · ×${+dpr.toFixed(2)}${rsPin ? ' pin' : ''}`;
+    ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    const tw = Math.ceil(ctx.measureText(txt).width), gw = 96, bw = tw + gw + 18, x = W - bw - 4, y = 4;
+    ctx.fillStyle = 'rgba(10,14,20,0.78)'; ctx.fillRect(x, y, bw, 18);
+    ctx.fillStyle = '#dfe7ee'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(txt, x + 6, y + 9.5);
+    // the last 96 frame intervals (bar height: 0..50 ms), with the 60 fps line
+    const gx = x + tw + 12, n = perf.hist.length;
+    ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(gx, y + 16 - 16.7 * 0.28, gw, 1);
+    ctx.beginPath();
+    for (let k = 0; k < n; k++) {
+      const v = Math.min(50, perf.hist[(perf.hi + k) % n]), hgt = Math.max(1, v * 0.28);
+      ctx.rect(gx + k, y + 16 - hgt, 1, hgt);
+    }
+    ctx.fillStyle = '#7ee0a0'; ctx.fill();
   }
 
   const hash = i => { const s = Math.sin(i * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
   const FONT = '"Bricolage Grotesque", system-ui, sans-serif';
+  function rng(seed) {        // small seeded PRNG (mulberry32) for the generated scenery
+    let a = seed >>> 0;
+    return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+  function mkCanvas(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
 
-  function drawBackground(scale, groundY) {
-    const g = ctx.createLinearGradient(0, 0, 0, groundY);
-    g.addColorStop(0, '#2fa6e6'); g.addColorStop(1, '#a9e2fb');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, groundY + 1);
-
-    // sun
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
-    ctx.beginPath(); ctx.arc(W * 0.82, groundY * 0.28, Math.min(W, H) * 0.07, 0, TAU); ctx.fill();
-
-    // clouds (parallax 0.08)
-    const cw = 260;
-    const cOff = camX * 0.08 * scale;
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    for (let i = Math.floor((cOff - 200) / cw); i <= Math.floor((cOff + W + 200) / cw); i++) {
-      if (hash(i) < 0.35) continue;
-      const x = i * cw - cOff + hash(i + 9) * 120, y = groundY * (0.12 + hash(i + 3) * 0.3);
-      const s = 0.6 + hash(i + 5) * 0.7;
-      ctx.beginPath();
-      ctx.ellipse(x, y, 46 * s, 14 * s, 0, 0, TAU);
-      ctx.ellipse(x + 22 * s, y - 9 * s, 26 * s, 15 * s, 0, 0, TAU);
-      ctx.ellipse(x - 18 * s, y - 5 * s, 20 * s, 12 * s, 0, 0, TAU);
-      ctx.fill();
-    }
-
-    // far hills (0.2) and near hills (0.45)
-    const layer = (par, step, baseY, amp, color, seed) => {
-      const off = camX * par * scale;
-      ctx.fillStyle = color;
-      ctx.beginPath(); ctx.moveTo(0, groundY + 1);
-      const i0 = Math.floor(off / step) - 1, i1 = Math.ceil((off + W) / step) + 1;
-      for (let i = i0; i <= i1; i++) {
-        const x = i * step - off;
-        const y = baseY - hash(i * 3.1 + seed) * amp;
-        if (i === i0) ctx.lineTo(x, y);
-        else {
-          const xp = (i - 0.5) * step - off, yp = baseY - hash((i - 1) * 3.1 + seed) * amp;
-          ctx.quadraticCurveTo(xp, Math.min(yp, y) - amp * 0.15, x, y);
+  // ---- outdoor scenery, cached. One sun at the upper right lights everything (world.js lights the blocks from
+  // there too). Back to front: sky + sun, clouds, far hills, a skyline, nearer blocks, the park; each layer lighter
+  // and bluer with distance and hazier toward its base, so the course and the dark runner read on top.
+  const HORIZON = '#c8e9f8';
+  const LAYERS = [
+    { p: 0.05, back: true, top: 0.08, kind: 'clouds', seed: 11 },
+    { p: 0.05, back: true, kind: 'hills', seed: 23, col: '#b8dff3', amp: 40, base: 14, haze: 0.25 },
+    { p: 0.05, back: true, kind: 'skyline', seed: 37, col: '#a9d4ed', win: 'rgba(226,243,252,0.4)', hMin: 40, hMax: 132, haze: 0.42 },
+    { p: 0.16, kind: 'blocks', seed: 51, col: '#93c5e5', win: 'rgba(66,128,176,0.16)', hMin: 30, hMax: 92, haze: 0.4 },
+    { p: 0.36, kind: 'park', seed: 67, col: '#74b0d7', hi: '#88bfe2', lo: '#67a3cd', trunk: '#5f99c3', haze: 0.34 },
+  ];
+  const GFX = { key: '', back: null, backTop: 0, ground: null, tiles: [], blob: null, puff: null, labels: new Map(), TW: 0, buildMs: 0 };
+  // a vertical gradient painted as a one-pixel column stretched sideways (a big gradient fill rasterizes ~8x slower)
+  function vGrad(g, x, y, w, h, stops) {
+    h = Math.max(1, Math.round(h));
+    const col = mkCanvas(1, h), cg = col.getContext('2d'), gr = cg.createLinearGradient(0, 0, 0, h);
+    for (const [t, c] of stops) gr.addColorStop(t, c);
+    cg.fillStyle = gr; cg.fillRect(0, 0, 1, h);
+    g.drawImage(col, 0, 0, 1, h, x, y, w, h);
+  }
+  function wrapDraw(tw, x, w, fn) { fn(x); if (x + w > tw) fn(x - tw); if (x < 0) fn(x + tw); }
+  function circ(g, x, y, r) { g.moveTo(x + r, y); g.arc(x, y, r, 0, TAU); }
+  function hazeOver(g, tw, th, k, amt, from) {
+    g.globalCompositeOperation = 'source-atop';
+    const y0 = Math.max(0, Math.floor(th - from * k));
+    vGrad(g, 0, y0, tw, th - y0, [[0, 'rgba(200,233,248,0)'], [1, `rgba(200,233,248,${amt})`]]);
+    g.globalCompositeOperation = 'source-over';
+  }
+  // one seamless tile of a layer, in device px (k = device px per world px at the base scale); the base line is the
+  // tile's bottom edge. Returns { cv, foot } (foot: the colour below the base, for when the view rises)
+  function buildTile(L, tw, k, skyH) {
+    const r = rng(L.seed);
+    if (L.kind === 'clouds') {
+      const th = Math.round(skyH * 0.5), cv = mkCanvas(tw, th), g = cv.getContext('2d');
+      const n = Math.max(3, Math.round(tw / (260 * k)));
+      for (let i = 0; i < n; i++) {
+        const cx = (i + 0.15 + r() * 0.7) * tw / n, cy = th * (0.2 + r() * 0.65);
+        if (r() < 0.4) {                                  // a long thin streak
+          const len = (70 + r() * 110) * k, hh = (3 + r() * 3) * k;
+          wrapDraw(tw, cx - len / 2, len, (X) => {
+            g.fillStyle = 'rgba(255,255,255,0.5)'; g.beginPath();
+            g.moveTo(X - len / 2 + hh, cy - hh); g.lineTo(X + len / 2 - hh, cy - hh); g.arc(X + len / 2 - hh, cy, hh, -PI / 2, PI / 2);
+            g.lineTo(X - len / 2 + hh, cy + hh); g.arc(X - len / 2 + hh, cy, hh, PI / 2, PI * 1.5); g.fill();
+          });
+          continue;
         }
+        const s = (0.42 + r() * 0.4) * k, bw = (70 + r() * 50) * s, pf = [];
+        for (let j = 0, m = 2 + Math.floor(r() * 3); j < m; j++) pf.push([(-0.5 + (j + 0.5) / m) * bw * 0.8 + (r() - 0.5) * 8 * s, (11 + r() * 13) * s]);
+        const draw = (X) => {
+          for (const [col, dy] of [['rgba(214,236,250,0.95)', 2.4 * s], ['rgba(255,255,255,0.96)', 0]]) {
+            g.fillStyle = col; g.beginPath();
+            const x0 = X - bw / 2, by = cy + dy, rr = 6 * s;
+            g.moveTo(x0 + rr, by + rr); g.arc(x0 + rr, by, rr, PI / 2, PI * 1.5); g.lineTo(x0 + bw - rr, by - rr); g.arc(x0 + bw - rr, by, rr, -PI / 2, PI / 2); g.closePath();
+            for (const [ox, pr] of pf) circ(g, X + ox, by - rr * 0.4, pr);
+            g.fill();
+          }
+        };
+        wrapDraw(tw, cx - bw / 2 - 30 * s, bw + 60 * s, X => draw(X + bw / 2 + 30 * s));
       }
-      ctx.lineTo(W, groundY + 1); ctx.closePath(); ctx.fill();
-    };
-    layer(0.2, 140, groundY - 30, groundY * 0.28, '#7cc6ea', 1.7);
-    layer(0.45, 90, groundY - 6, groundY * 0.16, '#4aa3d6', 7.3);
+      return { cv, foot: null };
+    }
+    if (L.kind === 'hills') {
+      const th = Math.round((L.base + L.amp * 1.3 + 8) * k), cv = mkCanvas(tw, th), g = cv.getContext('2d');
+      const K = [1, 2, 3, 5, 8].map(n => [n, r() * TAU, (0.4 + r() * 0.6) / Math.sqrt(n)]);
+      g.fillStyle = L.col; g.beginPath(); g.moveTo(0, th);
+      const stp = Math.max(2, Math.round(3 * k));
+      for (let x = 0; x <= tw + stp; x += stp) {
+        let y = 0; for (const [n, ph, a] of K) y += Math.sin((Math.min(x, tw) / tw) * TAU * n + ph) * a;
+        g.lineTo(Math.min(x, tw), th - (L.base + L.amp * clamp(0.55 + 0.4 * y, 0, 1.25)) * k);
+      }
+      g.lineTo(tw, th); g.closePath(); g.fill();
+      hazeOver(g, tw, th, k, L.haze, L.base + L.amp);
+      return { cv, foot: HORIZON };
+    }
+    if (L.kind === 'skyline' || L.kind === 'blocks') {
+      const near = L.kind === 'blocks';
+      const th = Math.round((L.hMax + 30) * k), cv = mkCanvas(tw, th), g = cv.getContext('2d');
+      const B = [];
+      for (let x = 0; x < tw;) {
+        const w = ((near ? 44 : 22) + r() * (near ? 70 : 44)) * k;
+        const h = (L.hMin + Math.pow(r(), near ? 1.3 : 1.7) * (L.hMax - L.hMin)) * k;
+        B.push({ x, w, h, v: r(), v2: r(), v3: r() });
+        x += w + (r() < (near ? 0.45 : 0.25) ? (3 + r() * (near ? 26 : 8)) * k : 0);
+      }
+      for (const b of B) wrapDraw(tw, b.x, b.w, (X) => {
+        const top = th - b.h;
+        g.fillStyle = L.col;
+        g.fillRect(Math.round(X), Math.round(top), Math.round(b.w), th);
+        if (!near) {
+          if (b.v < 0.18) g.fillRect(Math.round(X + b.w * (0.3 + 0.4 * b.v2)), Math.round(top - (14 + 20 * b.v3) * k), Math.max(1, Math.round(1.6 * k)), Math.round((14 + 20 * b.v3) * k));
+          else if (b.v < 0.36) g.fillRect(Math.round(X + b.w * 0.18), Math.round(top - (6 + 12 * b.v2) * k), Math.round(b.w * 0.64), Math.round((6 + 12 * b.v2) * k) + 1);
+          else if (b.v < 0.46) { g.beginPath(); g.moveTo(X, top + 1); g.lineTo(X + b.w / 2, top - (10 + 16 * b.v2) * k); g.lineTo(X + b.w, top + 1); g.fill(); }
+        } else {
+          // rooftop kit: a water tank on legs, or AC boxes, or a parapet
+          if (b.v < 0.3 && b.w > 50 * k) {
+            const tx0 = X + b.w * (0.2 + 0.4 * b.v2), tw0 = 16 * k, tl = 8 * k, ttop = top - tl - 20 * k;
+            g.fillRect(Math.round(tx0 + 2 * k), Math.round(top - tl), Math.max(1, Math.round(1.6 * k)), Math.round(tl));
+            g.fillRect(Math.round(tx0 + tw0 - 3.6 * k), Math.round(top - tl), Math.max(1, Math.round(1.6 * k)), Math.round(tl));
+            g.fillRect(Math.round(tx0), Math.round(ttop), Math.round(tw0), Math.round(20 * k));
+            g.beginPath(); g.moveTo(tx0 - 1.5 * k, ttop + 1); g.lineTo(tx0 + tw0 / 2, ttop - 7 * k); g.lineTo(tx0 + tw0 + 1.5 * k, ttop + 1); g.fill();
+          } else if (b.v < 0.6) {
+            for (let j = 0, m = 1 + Math.floor(b.v2 * 3); j < m; j++) g.fillRect(Math.round(X + b.w * (0.12 + 0.28 * j)), Math.round(top - 7 * k), Math.round(11 * k), Math.round(7 * k) + 1);
+          } else g.fillRect(Math.round(X - 1.5 * k), Math.round(top - 3 * k), Math.round(b.w + 3 * k), Math.round(3 * k) + 1);
+        }
+        // windows: a quiet grid (lit ones lighter on the skyline, darker panes on the near blocks)
+        if (b.w > 20 * k && b.h > 30 * k && (near || b.v2 > 0.6)) {
+          g.fillStyle = L.win;
+          const cw = (near ? 9 : 6) * k, ch = (near ? 11 : 7) * k, ww = (near ? 4.6 : 2.4) * k, wh = (near ? 6 : 3) * k;
+          const cols = Math.floor((b.w - 6 * k) / cw), rows = Math.floor((b.h - 14 * k) / ch);
+          const x0 = X + (b.w - cols * cw) / 2 + (cw - ww) / 2;
+          g.beginPath();
+          for (let row = 0; row < rows; row++) for (let c = 0; c < cols; c++) {
+            if (hash(b.x * 0.013 + row * 7.1 + c * 3.3 + L.seed) < (near ? 0.25 : 0.55)) continue;
+            g.rect(Math.round(x0 + c * cw), Math.round(th - b.h + 8 * k + row * ch), Math.max(1, Math.round(ww)), Math.max(1, Math.round(wh)));
+          }
+          g.fill();
+        }
+        if (near) {   // the sun side of each block a touch lighter
+          g.fillStyle = 'rgba(255,255,255,0.10)';
+          g.fillRect(Math.round(X + b.w - Math.max(2, 5 * k)), Math.round(top), Math.max(2, Math.round(5 * k)), th);
+        }
+      });
+      hazeOver(g, tw, th, k, L.haze, L.hMax * 0.8);
+      return { cv, foot: near ? '#a4cfea' : '#b6dcf1' };
+    }
+    // the park: trees (round crowns and tall poplars), bushes, lamp posts; lit from the upper right
+    const th = Math.round(96 * k), cv = mkCanvas(tw, th), g = cv.getContext('2d');
+    const T = [];
+    for (let x = 0; x < tw;) {
+      const kind = r() < 0.1 ? 'lamp' : r() < 0.3 ? 'poplar' : 'tree';
+      const s = 0.8 + r() * 0.4;
+      T.push({ x, kind, s, v: r(), v2: r() });
+      x += (kind === 'lamp' ? 36 : 44 + r() * 70) * s * k;
+    }
+    g.fillStyle = L.lo; g.beginPath();                 // a hedge along the base
+    for (let x = 0; x < tw; x += 22 * k) {
+      const rr = (6 + 5 * hash(x * 0.37 + 3)) * k;
+      wrapDraw(tw, x - rr, rr * 2, X => circ(g, X + rr, th - rr * 0.3, rr));
+    }
+    g.fill();
+    for (const t of T) {
+      const s = t.s * k;
+      if (t.kind === 'lamp') {
+        wrapDraw(tw, t.x - 8 * s, 16 * s, (X) => {
+          g.fillStyle = L.trunk;
+          g.fillRect(Math.round(X - 1.1 * s), Math.round(th - 56 * s), Math.max(1, Math.round(2.2 * s)), Math.round(56 * s));
+          g.fillRect(Math.round(X - 3.6 * s), Math.round(th - 59 * s), Math.round(7.2 * s), Math.round(3.4 * s));
+        });
+        continue;
+      }
+      const tall = t.kind === 'poplar';
+      const cw = (tall ? 9 + 4 * t.v2 : 15 + 10 * t.v2) * s, ch = (tall ? 34 + 14 * t.v : cw * 1.7 / s) * (tall ? s : 1);
+      const trunkH = (tall ? 10 : 12 + 6 * t.v2) * s, cy = th - trunkH - ch / 2;
+      const crown = (X) => {
+        g.beginPath();
+        if (tall) { g.moveTo(X + cw, cy); g.ellipse(X, cy, cw, ch / 2, 0, 0, TAU); }
+        else for (const [ox, oy, pr] of [[0, -0.25, 0.78], [-0.5, 0.12, 0.62], [0.5, 0.1, 0.64], [0, 0.3, 0.7]]) circ(g, X + ox * cw, cy + oy * ch * 0.7, pr * cw);
+      };
+      wrapDraw(tw, t.x - cw - 4, cw * 2 + 8, (X) => {
+        g.fillStyle = L.trunk;
+        g.beginPath(); g.moveTo(X - 2 * s, th); g.lineTo(X - 1.1 * s, th - trunkH - 4 * s); g.lineTo(X + 1.1 * s, th - trunkH - 4 * s); g.lineTo(X + 2 * s, th); g.fill();
+        g.fillStyle = L.col; crown(X); g.fill();
+        g.globalCompositeOperation = 'source-atop';     // light and shade only where the crown is
+        g.fillStyle = L.hi; g.beginPath(); circ(g, X + cw * 0.55, cy - ch * 0.34, cw * 0.95); g.fill();
+        g.fillStyle = L.lo; g.beginPath(); circ(g, X - cw * 0.6, cy + ch * 0.5, cw * 0.95); g.fill();
+        g.globalCompositeOperation = 'source-over';
+      });
+    }
+    hazeOver(g, tw, th, k, L.haze, 70);
+    return { cv, foot: '#8cc1e2' };
+  }
+  // the far backdrop: sky, sun, clouds, hills and the skyline in ONE opaque tile (one slow parallax), so the whole
+  // distance costs a single opaque blit per frame. Rows above row `top` are margin for the view rising. Built in
+  // steps (jobs) so a resolution change can spread the work over frames.
+  function backdropJobs(T, tw, bh, g0, k, top) {
+    const h = bh + top + Math.round(30 * k), gy = g0 + top;   // gy: the horizon row
+    const jobs = [() => {
+      const cv = mkCanvas(tw, h), g = cv.getContext('2d', { alpha: false });
+      vGrad(g, 0, 0, tw, gy, [[0, '#2680cc'], [0.4, '#40a6e4'], [0.8, '#8acdf0'], [1, HORIZON]]);
+      g.fillStyle = HORIZON; g.fillRect(0, gy, tw, h - gy);
+      T.back = cv;
+    }];
+    for (const L of LAYERS) {
+      if (!L.back) continue;
+      jobs.push(() => {
+        const g = T.back.getContext('2d'), t = buildTile(L, tw, k, g0);
+        g.drawImage(t.cv, 0, L.kind === 'clouds' ? Math.round(top + L.top * g0) : gy - t.cv.height);
+        if (t.foot) { g.fillStyle = t.foot; g.fillRect(0, gy, tw, h - gy); }
+      });
+    }
+    return jobs;
+  }
+  function buildGround(bw, hd, k) {
+    const cv = mkCanvas(bw, hd), g = cv.getContext('2d', { alpha: false });
+    vGrad(g, 0, 0, bw, hd, [[0, '#243342'], [0.5, '#1a2531'], [1, '#131b24']]);
+    // the path's edge: a lit lip, its face and the shade under it
+    const lip = Math.max(2, Math.round(2.4 * k));
+    g.fillStyle = '#eef4f8'; g.fillRect(0, 0, bw, lip);
+    g.fillStyle = '#8ea3b6'; g.fillRect(0, lip, bw, Math.max(1, Math.round(1.2 * k)));
+    vGrad(g, 0, lip, bw, 9 * k, [[0, 'rgba(0,0,0,0.32)'], [1, 'rgba(0,0,0,0)']]);
+    return cv;
+  }
+  // the sun with its glow, drawn at a fixed place on screen (at infinity: no parallax), upper right
+  function buildSun(k) {
+    const R = Math.max(6, 20 * k), G = Math.ceil(R * 4.2), cv = mkCanvas(2 * G, 2 * G), g = cv.getContext('2d');
+    const rg = g.createRadialGradient(G, G, R * 0.6, G, G, G);
+    rg.addColorStop(0, 'rgba(255,248,226,0.62)'); rg.addColorStop(0.4, 'rgba(255,246,222,0.18)'); rg.addColorStop(1, 'rgba(255,246,222,0)');
+    g.fillStyle = rg; g.fillRect(0, 0, 2 * G, 2 * G);
+    g.fillStyle = '#fffbec'; g.beginPath(); g.arc(G, G, R, 0, TAU); g.fill();
+    return cv;
+  }
+  // soft round sprites: a contact-shadow blob and a dust puff (drawn scaled; both small on screen)
+  function blobSprite(rgb, a) {
+    const cv = mkCanvas(64, 64), g = cv.getContext('2d');
+    const rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    rg.addColorStop(0, `rgba(${rgb},${a})`); rg.addColorStop(0.55, `rgba(${rgb},${a * 0.55})`); rg.addColorStop(1, `rgba(${rgb},0)`);
+    g.fillStyle = rg; g.fillRect(0, 0, 64, 64);
+    return cv;
+  }
+  // the jobs that build every cached piece for resolution d into target (one job = one piece)
+  function gfxJobs(T, d, G0, bs) {
+    const bw = Math.round(W * d), bh = Math.round(H * d), k = bs * d;
+    T.TW = Math.round(Math.max(W + 64, 1500 * bs) * d);
+    T.backTop = Math.round(60 * k);
+    T.tiles = LAYERS.map(() => null);
+    const jobs = backdropJobs(T, T.TW, bh, Math.round(G0 * d), k, T.backTop);
+    LAYERS.forEach((L, i) => { if (!L.back) jobs.push(() => { T.tiles[i] = buildTile(L, T.TW, k, G0 * d); }); });
+    jobs.push(() => { T.ground = buildGround(bw, Math.max(4, Math.ceil((H - G0) * d) + 2), k); T.sun = buildSun(k); });
+    return jobs;
+  }
+  let stage = null;            // a resolution change being prepared: { lvl, size, T, jobs }
+  function ensureGfx(G0, bs) {
+    const size = `${W}x${H}`;
+    if (stage && stage.size !== size) stage = null;
+    if (stage) {
+      if (stage.jobs.length) stage.jobs.shift()();          // one piece per frame: no hitch
+      else {                                                // all built: switch the canvas and the caches together
+        lvl = stage.lvl; resize();
+        Object.assign(GFX, stage.T); GFX.key = `${size}@${dpr}`; GFX.labels.clear(); stage = null;
+        QC.quiet = performance.now() + 700; QC.wt = 0; QC.wn = 0;
+      }
+    }
+    const key = `${size}@${dpr}`;
+    if (GFX.key === key) return;
+    // first frame or a new size: everything now
+    const t0 = performance.now();
+    for (const j of gfxJobs(GFX, dpr, G0, bs)) j();
+    GFX.key = key; GFX.labels.clear();
+    if (!GFX.blob) { GFX.blob = blobSprite('8,14,22', 0.5); GFX.puff = blobSprite('236,240,243', 0.9); }
+    GFX.buildMs = performance.now() - t0;
+  }
+  // a ground label (distance marker), cached as a sprite at the current resolution
+  function labelSprite(text, big, fs) {
+    const key = text + (big ? '!' : '') + fs;
+    let s = GFX.labels.get(key);
+    if (s) return s;
+    if (GFX.labels.size > 120) GFX.labels.clear();
+    const font = `${big ? 800 : 600} ${Math.round(fs * dpr)}px ${FONT}`;
+    const m = (GFX.mctx || (GFX.mctx = mkCanvas(4, 4).getContext('2d')));
+    m.font = font;
+    const tw = Math.ceil(m.measureText(text).width) + 2, th = Math.ceil(fs * dpr * 1.3) + 2;
+    const cv = mkCanvas(tw, th), g = cv.getContext('2d');
+    g.font = font; g.textAlign = 'center'; g.textBaseline = 'top';
+    g.fillStyle = big ? ACCENT : 'rgba(214,226,236,0.62)';
+    g.fillText(text, tw / 2, 1);
+    s = { cv, w: tw, h: th };
+    GFX.labels.set(key, s);
+    return s;
   }
 
-  function drawGround(scale, groundY) {
-    ctx.fillStyle = '#23303d';
-    ctx.fillRect(0, groundY, W, H - groundY);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, groundY, W, Math.max(2, 3 * scale));
-    // distance markers every 100 world px
-    const left = camX - W / 2 / scale, right = camX + W / 2 / scale;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    ctx.font = `600 ${Math.round(clamp(11 * scale, 10, 15))}px ${FONT}`;
-    for (let m = Math.floor(left / 100) * 100; m <= right + 100; m += 100) {
-      const sx = (m - camX) * scale + W / 2;
-      const big = m % 500 === 0;
-      ctx.fillStyle = big ? ACCENT : 'rgba(255,255,255,0.75)';
-      ctx.fillRect(sx - 1, groundY, 2, (big ? 16 : 9) * scale);
-      ctx.fillStyle = big ? ACCENT : 'rgba(255,255,255,0.6)';
-      ctx.fillText(String(m / 100), sx, groundY + (big ? 19 : 12) * scale);
+  // integer device-pixel origin of this frame: world x = 0 and the floor line (so cached art lands on whole pixels)
+  let devOX = 0, devGY = 0;
+  function drawBackground(S, gY, G0, bs, shx, shy) {
+    const bw = Math.round(W * dpr), bh = Math.round(H * dpr);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const lift = gY - G0;                 // how far the floor line has slid down (the view rose with him)
+    const skyRows = Math.min(bh, Math.max(1, Math.round((gY + shy) * dpr) + 2));
+    const TW = GFX.TW, B = GFX.back;
+    {
+      const off = camX * 0.05 * bs * dpr - shx * dpr, x0 = -(((Math.round(off) % TW) + TW) % TW);
+      const sy = clamp(GFX.backTop - Math.round((lift * 0.07 + shy) * dpr), 0, B.height - skyRows);
+      for (let x = x0; x < bw; x += TW) {
+        const sx0 = x < 0 ? -x : 0, w = Math.min(TW - sx0, bw - Math.max(x, 0));
+        if (w > 0) ctx.drawImage(B, sx0, sy, w, skyRows, Math.max(x, 0), 0, w, skyRows);
+      }
+      const sun = GFX.sun;
+      if (sun) ctx.drawImage(sun, Math.round((W * 0.8 + shx) * dpr - sun.width / 2), Math.round((G0 * 0.2 + shy) * dpr - sun.height / 2));
     }
-    // small ground speckles for motion
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    for (let i = Math.floor(left / 23) - 1; i <= right / 23 + 1; i++) {
-      const sx = (i * 23 - camX) * scale + W / 2;
-      ctx.fillRect(sx, groundY + (8 + hash(i) * 40) * scale, 2 * scale, 2 * scale);
+    for (let i = 0; i < LAYERS.length; i++) {
+      const L = LAYERS[i], T = GFX.tiles[i];
+      if (!T) continue;
+      const off = camX * L.p * bs * dpr - shx * dpr;
+      const x0 = -(((Math.round(off) % TW) + TW) % TW);
+      const y = Math.round((G0 + lift * L.p * 1.4 + shy) * dpr) - T.cv.height;
+      if (y > bh) continue;
+      for (let x = x0; x < bw; x += TW) ctx.drawImage(T.cv, x, y);
+      if (T.foot && y + T.cv.height < skyRows) {   // the view rose above the layer's base: carry it down
+        ctx.fillStyle = T.foot; ctx.fillRect(0, y + T.cv.height, bw, skyRows - y - T.cv.height);
+      }
     }
+    ctx.restore();
   }
 
-  function drawFigure(scale, groundY) {
-    const X = i => (px[i] - camX) * scale + W / 2;
-    const Y = i => groundY + py[i] * scale;
-    // shadow: on the surface below him; shrinks and fades as he leaves it
-    const gSh = groundUnder(px[PELV], Math.max(py[AA], py[AB]), 6);
-    const up = Math.max(0, Math.min(-py[AA], -py[AB], -py[PELV] + 10) - gSh - 4);
-    const sk = 1 / (1 + up / 110);
-    ctx.fillStyle = `rgba(0,0,0,${(0.28 * (0.35 + 0.65 * sk)).toFixed(3)})`;
-    const shW = (26 + clamp(-py[PELV] - gSh, 0, 90) * 0.1) * (0.45 + 0.55 * sk);
-    ctx.beginPath(); ctx.ellipse(X(PELV), groundY + (2 - gSh) * scale, shW * scale, 4 * scale * (0.6 + 0.4 * sk), 0, 0, TAU); ctx.fill();
-
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const seg = (pts, w, col) => {
-      ctx.strokeStyle = col; ctx.lineWidth = w * scale;
-      ctx.beginPath(); ctx.moveTo(X(pts[0]), Y(pts[0]));
-      for (let k = 1; k < pts.length; k++) ctx.lineTo(X(pts[k]), Y(pts[k]));
-      ctx.stroke();
-    };
-    const far = '#55606d', near = '#1b1f24';
-    const gloves = fightW > 0 && phase !== 'fallen' ? smooth(clamp(fightW * 2.5, 0, 1)) : 0;
-    // far side
-    seg([NECK, EB, HB], 7, far);
-    seg([PELV, KB, AB], 9.5, far);
-    seg([AB, TB], 6, '#b8461b');
-    // torso
-    seg([PELV, NECK], 16, near);
-    // the lead glove (far arm) sits in front of the body, behind the head
-    if (gloves > 0) { drawSmear(HB, scale, groundY, true, gloves); drawGlove(X, Y, EB, HB, scale, true, gloves); }
-    // scarf (accent)
-    ctx.strokeStyle = ACCENT; ctx.lineWidth = 5 * scale;
+  function drawGround(S, gY) {
+    const bw = Math.round(W * dpr), bh = Math.round(H * dpr);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (devGY < bh) {
+      ctx.drawImage(GFX.ground, 0, devGY);
+      const below = devGY + GFX.ground.height;
+      if (below < bh) { ctx.fillStyle = '#131b24'; ctx.fillRect(0, below, bw, bh - below); }
+    }
+    ctx.restore();
+    if (gY > H) return;
+    const left = camX - W / 2 / S, right = camX + W / 2 / S;
+    // speckle (world-fixed: it streams past at speed)
+    ctx.fillStyle = 'rgba(200,220,236,0.07)';
     ctx.beginPath();
-    const sx0 = X(NECK), sy0 = Y(NECK) + 3 * scale;
-    ctx.moveTo(sx0, sy0);
-    const flutter = Math.sin(simTime * 14) * 3 * clamp(Math.abs(vAct) / 200, 0, 1);
-    ctx.lineTo(sx0 - faceS * (10 + Math.abs(vAct) * 0.05) * scale, sy0 + (6 - Math.abs(vAct) * 0.012 + flutter) * scale);
+    for (let i = Math.floor(left / 23) - 1; i <= right / 23 + 1; i++) {
+      const sx = (i * 23 - camX) * S + W / 2;
+      ctx.rect(sx, gY + (9 + hash(i) * 46) * S, 2 * S, 2 * S);
+      if (hash(i + 0.5) > 0.6) ctx.rect(sx + 9 * S, gY + (14 + hash(i + 7) * 60) * S, 3 * S, 1.5 * S);
+    }
+    ctx.fill();
+    // distance markers every 100 world px (1 m), the big ones every 5 m
+    const fs = Math.round(clamp(11 * S, 10, 15));
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (let m = Math.floor(left / 100) * 100; m <= right + 100; m += 100) {
+      const sx = Math.round(m * S * dpr + devOX);
+      const big = m % 500 === 0;
+      const tl = Math.round((big ? 15 : 8) * S * dpr), tw = Math.max(1, Math.round(1.6 * dpr));
+      ctx.fillStyle = big ? ACCENT : 'rgba(214,226,236,0.42)';
+      ctx.fillRect(sx - (tw >> 1), devGY + Math.round(3 * S * dpr), tw, tl);
+      const lab = labelSprite(String(m / 100), big, fs);
+      ctx.drawImage(lab.cv, sx - (lab.w >> 1), devGY + Math.round((big ? 20 : 13) * S * dpr));
+    }
+    ctx.restore();
+  }
+
+  // ---- the runner: an athletic silhouette around the 13 sim points. Tapered limbs with rounded joints, a torso
+  // with chest, back and hips that turns with his facing, neck, hands, shoes; the far limbs a lighter slate for depth.
+  const INK = '#14181d', INK_FAR = '#3d4652', INK_EDGE = '#2c343e';
+  const SHOE_FAR = '#b4471d', SOLE = '#f3eee6', SOLE_FAR = '#a29b92';
+  // torso outline along the spine (t: 0 pelvis .. 1 neck): [t, front, back] half-widths, world px
+  const TORSO = [[-0.08, 6.4, 7.0], [0.06, 8.0, 9.8], [0.24, 7.4, 8.4], [0.42, 7.4, 7.2], [0.6, 9.4, 7.9], [0.76, 10.6, 9.0], [0.9, 9.6, 9.0], [1.0, 5.8, 6.2]];
+  const SX = new Float64Array(N), SY = new Float64Array(N);
+  const tPts = new Float64Array(TORSO.length * 4);
+  // capsule from (x0,y0,r0) to (x1,y1,r1); every shape is wound clockwise so one fill() unites them
+  function capsule(c, x0, y0, r0, x1, y1, r1) {
+    const dx = x1 - x0, dy = y1 - y0, d = Math.hypot(dx, dy);
+    if (d <= Math.abs(r0 - r1) + 0.01) { const big = r0 >= r1; circ(c, big ? x0 : x1, big ? y0 : y1, Math.max(r0, r1)); return; }
+    const a = Math.atan2(dy, dx), t = Math.acos(clamp((r0 - r1) / d, -1, 1));
+    c.moveTo(x0 + r0 * Math.cos(a + t), y0 + r0 * Math.sin(a + t));
+    c.arc(x0, y0, r0, a + t, a + TAU - t);
+    c.arc(x1, y1, r1, a - t, a + t);
+    c.closePath();
+  }
+  // a limb segment with its sides bowed out (muscle): bP on the +normal side, bN on the -normal side, fullest at u
+  function limb(c, x0, y0, r0, x1, y1, r1, bP, bN, u) {
+    let dx = x1 - x0, dy = y1 - y0;
+    const d = Math.hypot(dx, dy);
+    if (d < 0.5) { circ(c, x0, y0, Math.max(r0, r1)); return; }
+    dx /= d; dy /= d;
+    const nx = -dy, ny = dx, a = Math.atan2(dy, dx);
+    const rm = r0 + (r1 - r0) * u, mx = x0 + dx * d * u, my = y0 + dy * d * u;
+    c.moveTo(x0 + nx * r0, y0 + ny * r0);
+    c.arc(x0, y0, r0, a + PI / 2, a + PI * 1.5);
+    c.quadraticCurveTo(mx - nx * (rm + 2 * bN), my - ny * (rm + 2 * bN), x1 - nx * r1, y1 - ny * r1);
+    c.arc(x1, y1, r1, a - PI / 2, a + PI / 2);
+    c.quadraticCurveTo(mx + nx * (rm + 2 * bP), my + ny * (rm + 2 * bP), x0 + nx * r0, y0 + ny * r0);
+    c.closePath();
+  }
+  // which side of segment a->b (screen) the point (qx, qy) is on: +1 = the +normal side
+  const sideOf = (ax, ay, bx, by, qx, qy) => ((-(by - ay)) * (qx - ax) + (bx - ax) * (qy - ay)) >= 0 ? 1 : -1;
+  function legPath(c, k, a, tt, s) {
+    // thigh (quads in front, hamstring behind) and shin (calf behind); front = the toe's side
+    const fT = sideOf(SX[PELV], SY[PELV], SX[k], SY[k], SX[tt], SY[tt]);
+    limb(c, SX[PELV], SY[PELV], 8.0 * s, SX[k], SY[k], 5.2 * s, (fT > 0 ? 1.6 : 0.9) * s, (fT > 0 ? 0.9 : 1.6) * s, 0.36);
+    const fS = sideOf(SX[k], SY[k], SX[a], SY[a], SX[tt], SY[tt]);
+    limb(c, SX[k], SY[k], 5.1 * s, SX[a], SY[a], 3.1 * s, (fS > 0 ? 0.3 : 2.1) * s, (fS > 0 ? 2.1 : 0.3) * s, 0.3);
+  }
+  function armPath(c, e, h, s, hand) {
+    const shx = SX[NECK] + (SX[PELV] - SX[NECK]) * 0.075, shy = SY[NECK] + (SY[PELV] - SY[NECK]) * 0.075;
+    limb(c, shx, shy, 5.4 * s, SX[e], SY[e], 3.8 * s, 0.9 * s, 0.9 * s, 0.38);
+    limb(c, SX[e], SY[e], 3.9 * s, SX[h], SY[h], 2.7 * s, 0.75 * s, 0.6 * s, 0.25);
+    if (hand) {   // a loose fist, a little longer than wide, along the forearm
+      const dx = SX[h] - SX[e], dy = SY[h] - SY[e], d = Math.hypot(dx, dy) || 1, hx = SX[h] + dx / d * 2.6 * s, hy = SY[h] + dy / d * 2.6 * s;
+      c.moveTo(hx + dx / d * 4.4 * s, hy + dy / d * 4.4 * s); c.ellipse(hx, hy, 4.4 * s, 3.5 * s, Math.atan2(dy, dx), 0, TAU);
+    }
+  }
+  function torsoPath(c, s) {
+    let ux = SX[NECK] - SX[PELV], uy = SY[NECK] - SY[PELV];
+    const L = Math.hypot(ux, uy) || 1;
+    ux /= L; uy /= L;
+    const sg = faceS >= 0 ? 1 : -1, a = Math.min(1, Math.abs(faceS) * 1.15);
+    const nx = -uy * sg, ny = ux * sg;            // toward his front
+    const n = TORSO.length;
+    for (let i = 0; i < n; i++) {
+      const [t, f, b] = TORSO[i], m = (f + b) / 2, ff = (m + (f - m) * a) * s, bb = (m + (b - m) * a) * s;
+      const cx = SX[PELV] + ux * L * t, cy = SY[PELV] + uy * L * t;
+      tPts[4 * i] = cx + nx * ff; tPts[4 * i + 1] = cy + ny * ff; tPts[4 * i + 2] = cx - nx * bb; tPts[4 * i + 3] = cy - ny * bb;
+    }
+    // closed smooth outline through the points (midpoint quadratics), wound clockwise on screen
+    const P = (j) => { j = ((j % (2 * n)) + 2 * n) % (2 * n); return j < n ? j * 4 : (2 * n - 1 - j) * 4 + 2; };   // front up, back down
+    const cw = sg < 0;               // facing right, "front up, back down" runs counter-clockwise: walk it backwards
+    const at = (j) => P(cw ? j : -j);
+    const m = 2 * n;
+    let i0 = at(0), i1 = at(1);
+    c.moveTo((tPts[i0] + tPts[i1]) / 2, (tPts[i0 + 1] + tPts[i1 + 1]) / 2);
+    for (let j = 1; j <= m; j++) {
+      const p = at(j), q = at(j + 1);
+      c.quadraticCurveTo(tPts[p], tPts[p + 1], (tPts[p] + tPts[q]) / 2, (tPts[p + 1] + tPts[q + 1]) / 2);
+    }
+    c.closePath();
+  }
+  // head: cranium plus a jaw toward his front; returns the eye position
+  function headPath(c, s) {
+    let vx = SX[HEAD] - SX[NECK], vy = SY[HEAD] - SY[NECK];
+    const d = Math.hypot(vx, vy) || 1;
+    vx /= d; vy /= d;
+    const fx = -vy * faceS, fy = vx * faceS;     // his front, shrinking to nothing mid-turn
+    capsule(c, SX[NECK], SY[NECK], 5.6 * s, SX[HEAD] - vx * 6 * s - fx * 1.2 * s, SY[HEAD] - vy * 6 * s - fy * 1.2 * s, 4.8 * s);
+    circ(c, SX[HEAD] + vx * 0.8 * s - fx * 0.8 * s, SY[HEAD] + vy * 0.8 * s - fy * 0.8 * s, 9.9 * s);
+    const jx = SX[HEAD] - vx * 4.4 * s + fx * 3.6 * s, jy = SY[HEAD] - vy * 4.4 * s + fy * 3.6 * s;
+    circ(c, jx, jy, 6.4 * s);
+    return [SX[HEAD] + vx * 1.6 * s + fx * 5.6 * s, SY[HEAD] + vy * 1.6 * s + fy * 5.6 * s];
+  }
+  // shoe on ankle a / toe t (foot frame: d along the foot, n toward the shin); sole first, then the upper
+  const SHOE = [[-4.6, -4.3], [-5.5, 1.2], [-3.2, 5.2], [2.6, 4.9], [9.4, 3.5], [16.6, 1.3], [18.9, -0.7], [17.0, -2.1], [5.0, -3.6]];
+  function shoe(a, t, k, s, up, sole) {
+    let dx = SX[t] - SX[a], dy = SY[t] - SY[a];
+    const d = Math.hypot(dx, dy) || 1;
+    dx /= d; dy /= d;
+    let nx = -dy, ny = dx;
+    if ((SX[k] - SX[a]) * nx + (SY[k] - SY[a]) * ny < 0) { nx = -nx; ny = -ny; }
+    const L = d / (16 * s);          // the foot is 16 world px long; keep the shoe on it if it stretches
+    const pt = (i, lift) => [SX[a] + (dx * SHOE[i][0] * L + nx * (SHOE[i][1] + lift)) * s, SY[a] + (dy * SHOE[i][0] * L + ny * (SHOE[i][1] + lift)) * s];
+    for (const [col, lift] of [[sole, 0], [up, 1.7]]) {
+      ctx.fillStyle = col; ctx.beginPath();
+      const n = SHOE.length;
+      for (let j = 0; j <= n; j++) {
+        const p = pt(j % n, lift && (j % n === 0 || j % n >= 7) ? lift : 0), q = pt((j + 1) % n, lift && ((j + 1) % n === 0 || (j + 1) % n >= 7) ? lift : 0);
+        const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+        if (j === 0) ctx.moveTo(mx, my); else ctx.quadraticCurveTo(p[0], p[1], mx, my);
+      }
+      ctx.closePath(); ctx.fill();
+    }
+  }
+
+  // ---- render-side juice (real time, frame-rate independent): scarf tail, dust puffs, speed streaks, limb smears
+  const SC_N = 7, SC_L = 6.4;
+  const scx = new Float64Array(SC_N), scy = new Float64Array(SC_N), sox = new Float64Array(SC_N), soy = new Float64Array(SC_N);
+  let scOk = false, scT = 0, scFx = 1, scFy = 0, scUx = 0, scUy = -1;   // his front and his spine (unit, world)
+  function scarfStep(ax, ay, dt, calm) {
+    if (!scOk || Math.hypot(ax - scx[0], ay - scy[0]) > 80) {
+      for (let i = 0; i < SC_N; i++) { scx[i] = sox[i] = ax - face * i * 2; scy[i] = soy[i] = ay + i * SC_L; }
+      scOk = true;
+    }
+    const n = Math.min(6, Math.ceil(dt / (1 / 240)) || 0), h = n ? dt / n : 0;
+    for (let s = 0; s < n; s++) {
+      scT += h;
+      sox[0] = scx[0]; soy[0] = scy[0]; scx[0] = ax; scy[0] = ay;
+      for (let i = 1; i < SC_N; i++) {
+        let vx = (scx[i] - sox[i]) / h, vy = (scy[i] - soy[i]) / h;
+        const sp = Math.hypot(vx, vy);
+        // quadratic air drag (it trails at a run, hangs at a walk), light gravity, a flutter across the flow
+        let axx = -0.0045 * vx * sp - 2.6 * vx, ayy = 390 - 0.0045 * vy * sp - 2.6 * vy;
+        const q = calm ? 0 : Math.min(1, sp / 420), fl = Math.sin(scT * 21 - i * 1.1) * q * q * 260 * (i / SC_N);
+        if (sp > 1) { axx += -vy / sp * fl; ayy += vx / sp * fl; }
+        sox[i] = scx[i]; soy[i] = scy[i];
+        scx[i] += vx * h + axx * h * h; scy[i] += vy * h + ayy * h * h;
+      }
+      // keep the tail on his back side of the neck (it can't swing through his head)
+      for (let i = 1; i < SC_N; i++) {
+        const dx = scx[i] - scx[0], dy = scy[i] - scy[0], f = dx * scFx + dy * scFy, up = dx * scUx + dy * scUy;
+        if (f > 0 && up > 0) { scx[i] -= scFx * f * 0.5; scy[i] -= scFy * f * 0.5; }
+      }
+      for (let it = 0; it < 3; it++) for (let i = 1; i < SC_N; i++) {
+        const dx = scx[i] - scx[i - 1], dy = scy[i] - scy[i - 1], dd = Math.hypot(dx, dy) || 1, e = (dd - SC_L) / dd;
+        if (i === 1) { scx[i] -= dx * e; scy[i] -= dy * e; }
+        else { scx[i] -= dx * e * 0.5; scy[i] -= dy * e * 0.5; scx[i - 1] += dx * e * 0.5; scy[i - 1] += dy * e * 0.5; }
+      }
+    }
+  }
+  function drawScarfTail(S, gY) {
+    // a tapered ribbon through the chain
+    const X = i => (scx[i] - camX) * S + W / 2, Y = i => gY + scy[i] * S;
+    const lx = [], ly = [], rx = [], ry = [];
+    for (let i = 0; i < SC_N; i++) {
+      const a = Math.max(0, i - 1), b = Math.min(SC_N - 1, i + 1);
+      let tx = X(b) - X(a), ty = Y(b) - Y(a);
+      const tl = Math.hypot(tx, ty) || 1;
+      tx /= tl; ty /= tl;
+      const w = (3.4 - 1.7 * i / (SC_N - 1)) * S;
+      lx.push(X(i) - ty * w); ly.push(Y(i) + tx * w); rx.push(X(i) + ty * w); ry.push(Y(i) - tx * w);
+    }
+    ctx.fillStyle = ACCENT; ctx.beginPath();
+    ctx.moveTo(lx[0], ly[0]);
+    for (let i = 1; i < SC_N; i++) ctx.quadraticCurveTo(lx[i - 1], ly[i - 1], (lx[i - 1] + lx[i]) / 2, (ly[i - 1] + ly[i]) / 2);
+    ctx.lineTo(lx[SC_N - 1], ly[SC_N - 1]); ctx.lineTo(rx[SC_N - 1], ry[SC_N - 1]);
+    for (let i = SC_N - 2; i >= 0; i--) ctx.quadraticCurveTo(rx[i + 1], ry[i + 1], (rx[i + 1] + rx[i]) / 2, (ry[i + 1] + ry[i]) / 2);
+    ctx.lineTo(rx[0], ry[0]); ctx.closePath(); ctx.fill();
+    // the fold along it
+    ctx.strokeStyle = 'rgba(150,40,8,0.45)'; ctx.lineWidth = Math.max(0.8, 1.1 * S); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(X(0), Y(0));
+    for (let i = 1; i < SC_N - 1; i++) ctx.lineTo(X(i), Y(i));
     ctx.stroke();
-    // head
-    seg([NECK, HEAD], 7, near);
-    ctx.fillStyle = near;
-    ctx.beginPath(); ctx.arc(X(HEAD), Y(HEAD), 11 * scale, 0, TAU); ctx.fill();
+  }
+  const puffs = [];             // render-side dust: { x, y, vx, vy, r, t, max }
+  const streaks = [];           // speed lines: { x, y, dx, dy, len, t, max, a }
+  const footWas = [0, 0], footAir = [0, 0];
+  let streakAcc = 0;
+  const smearH = [];            // recent world positions of the extremities (and the hips, last): [t, x0, y0, x1, y1, ...]
+  const SMEAR_PTS = [HA, HB, TA, TB, HEAD, PELV];
+  let lastHipX = NaN, lastHipY = NaN;
+  function resetFx() {
+    puffs.length = 0; streaks.length = 0; smearH.length = 0; trail.length = 0; scOk = false;
+    footWas[0] = footWas[1] = 0; footAir[0] = footAir[1] = 0;
+  }
+  function puff(x, y, vx, vy, r, max) { if (puffs.length < 60) puffs.push({ x, y, vx, vy, r, t: 0, max, gy: y }); }
+  function fxStep(dt, now) {
+    const calm = reduceMotion();
+    // footfalls and push-offs at speed kick up a little dust (render-side; the sim's own puffs come too)
+    const sp = Math.abs(vAct), dir = vAct >= 0 ? 1 : -1;
+    if (mode === 'walk' && phase === 'up' && !calm) {
+      for (let f = 0; f < 2; f++) {
+        const a = f ? AB : AA, t = f ? TB : TA;
+        const g = groundUnder(ipx[t], Math.max(ipy[a], ipy[t]), 3);
+        const hgt = Math.min(-ipy[t] - 2, -ipy[a] - 4) - g;
+        const down = hgt < 1.6;
+        if (down && footAir[f] > 0.06 && sp > 200) {
+          const n = sp > 330 ? 2 : 1;
+          for (let j = 0; j < n; j++) puff(ipx[t] - dir * (2 + j * 5), -g - 2, -dir * (30 + 50 * Math.random()), -(10 + 25 * Math.random()), 3 + 2.5 * Math.random() + sp / 160, 0.32 + 0.2 * Math.random());
+        }
+        if (!down && footWas[f] && sp > 260) puff(ipx[t] - dir * 4, -g - 2, -dir * (60 + 60 * Math.random()), -(18 + 30 * Math.random()), 2.6 + sp / 200, 0.28 + 0.15 * Math.random());
+        footAir[f] = down ? 0 : footAir[f] + dt;
+        footWas[f] = down ? 1 : 0;
+      }
+    }
+    for (let k = puffs.length - 1; k >= 0; k--) {
+      const q = puffs[k];
+      q.t += dt;
+      if (q.t >= q.max) { puffs.splice(k, 1); continue; }
+      const dr = Math.exp(-dt * 4.5);
+      q.vx *= dr; q.vy = q.vy * dr + 18 * dt;
+      q.x += q.vx * dt; q.y = Math.min(q.y + q.vy * dt, q.gy);
+    }
+    // speed streaks: air rushing past at a sprint or in a fast flight
+    const vx = (px[PELV] - rpx[PELV]) / DT, vy = (py[PELV] - rpy[PELV]) / DT, v = Math.hypot(vx, vy);
+    const fast = calm || mode !== 'walk' ? 0 : clamp((Math.max(sp, v * 0.9) - 0.66 * VMAX) / (0.4 * VMAX), 0, 1);
+    streakAcc += fast * dt * 16;
+    while (streakAcc >= 1) {
+      streakAcc -= 1;
+      const ux = v > 1 ? vx / v : dir, uy = v > 1 ? vy / v : 0;
+      const yy = lerp(Math.min(ipy[HEAD], ipy[HA], ipy[HB]) - 14, Math.max(ipy[AA], ipy[AB]) - 6, Math.random());
+      streaks.push({ x: ipx[PELV] + ux * (-30 + 70 * Math.random()), y: yy, dx: ux, dy: uy, len: (40 + 60 * Math.random()) * (0.6 + 0.4 * fast), t: 0, max: 0.22 + 0.12 * Math.random(), a: 0.3 + 0.3 * fast });
+      if (streaks.length > 24) streaks.shift();
+    }
+    for (let k = streaks.length - 1; k >= 0; k--) { streaks[k].t += dt; if (streaks[k].t >= streaks[k].max) streaks.splice(k, 1); }
+    // extremity history for the smear (last ~70 ms)
+    const rec = [now];
+    for (const i of SMEAR_PTS) rec.push(ipx[i], ipy[i]);
+    smearH.push(rec);
+    while (smearH.length > 2 && now - smearH[0][0] > 0.075) smearH.shift();
+  }
+  function drawStreaks(S, gY) {
+    if (!streaks.length) return;
+    ctx.lineCap = 'round';
+    for (const q of streaks) {
+      const u = q.t / q.max, a = q.a * Math.sin(PI * clamp(u, 0, 1));
+      const x1 = (q.x - camX) * S + W / 2, y1 = gY + q.y * S, l = q.len * S;
+      ctx.strokeStyle = `rgba(255,255,255,${a.toFixed(3)})`; ctx.lineWidth = Math.max(1, 1.4 * S);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x1 - q.dx * l, y1 - q.dy * l); ctx.stroke();
+    }
+  }
+  function drawSmears(S, gY, gloves) {
+    if (smearH.length < 3 || reduceMotion()) return;
+    const A = smearH[0], B = smearH[smearH.length - 1], dt = B[0] - A[0];
+    if (dt < 0.02) return;
+    const m = SMEAR_PTS.length - 1, pdx = B[1 + 2 * m] - A[1 + 2 * m], pdy = B[2 + 2 * m] - A[2 + 2 * m];
+    for (let k = 0; k < m; k++) {
+      const i = SMEAR_PTS[k];
+      if (gloves > 0 && (i === HA || i === HB)) continue;
+      const ax = A[1 + 2 * k], ay = A[2 + 2 * k], bx = B[1 + 2 * k], by = B[2 + 2 * k];
+      const v = Math.hypot(bx - ax, by - ay) / dt, rel = Math.hypot(bx - ax - pdx, by - ay - pdy) / dt;
+      const k1 = clamp((v - 750) / 700, 0, 1) * clamp((rel - 450) / 450, 0, 1);
+      if (k1 <= 0.03) continue;
+      const far = i === HB || i === TB;
+      const r = (i === HEAD ? 8 : i === TA || i === TB ? 4.2 : 3.4) * S;
+      const x0 = (ax - camX) * S + W / 2, y0 = gY + ay * S, x1 = (bx - camX) * S + W / 2, y1 = gY + by * S;
+      ctx.fillStyle = far ? `rgba(61,70,82,${(0.13 * k1).toFixed(3)})` : `rgba(20,24,29,${(0.13 * k1).toFixed(3)})`;
+      ctx.beginPath(); capsule(ctx, x0, y0, r * 0.25, x1, y1, r); ctx.fill();
+    }
+  }
+
+  function drawFigure(S, gY, gloves) {
+    for (let i = 0; i < N; i++) { SX[i] = (ipx[i] - camX) * S + W / 2; SY[i] = gY + ipy[i] * S; }
+    const c = ctx;
+    // far side: arm, leg, shoe (lighter slate: further from us)
+    c.fillStyle = INK_FAR; c.beginPath();
+    armPath(c, EB, HB, S, gloves < 0.5);
+    legPath(c, KB, AB, TB, S);
+    c.fill();
+    shoe(AB, TB, KB, S, SHOE_FAR, SOLE_FAR);
+    if (scOk) drawScarfTail(S, gY);          // behind him: what streams out past his back shows
+    // near side: torso and leg, then (in fight mode) the lead glove, then head and near arm. Each gets a thin rim
+    // of light on the side the light comes from (the sun at the upper right; the gym's window at the upper left)
+    const mixL = smooth(sceneMix), rimX = lerp(0.9, -1.1, mixL) * S, rimY = -1.0 * S;
+    const rimCol = mixL < 0.5 ? 'rgba(255,236,206,0.5)' : 'rgba(176,196,214,0.55)';
+    const rim = (P) => { c.save(); c.translate(rimX, rimY); c.fillStyle = rimCol; c.fill(P); c.restore(); c.fillStyle = INK; c.fill(P); };
+    const pBody = new Path2D();
+    torsoPath(pBody, S);
+    legPath(pBody, KA, AA, TA, S);
+    rim(pBody);
+    shoe(AA, TA, KA, S, ACCENT, SOLE);
+    const X = i => SX[i], Y = i => SY[i];
+    if (gloves > 0) { drawSmear(HB, S, gY, true, gloves); drawGlove(X, Y, EB, HB, S, true, gloves); }
+    const pHead = new Path2D();
+    const eye = headPath(pHead, S);
+    rim(pHead);
+    // scarf wrap round the neck
+    {
+      let vx = SX[HEAD] - SX[NECK], vy = SY[HEAD] - SY[NECK];
+      const d = Math.hypot(vx, vy) || 1; vx /= d; vy /= d;
+      c.fillStyle = ACCENT; c.beginPath();
+      capsule(c, SX[NECK] + vx * 1.6 * S - (-vy * faceS) * 1.0 * S, SY[NECK] + vy * 1.6 * S - (vx * faceS) * 1.0 * S, 5.9 * S, SX[NECK] + vx * 5.6 * S, SY[NECK] + vy * 5.6 * S, 5.5 * S);
+      c.fill();
+      c.fillStyle = 'rgba(150,40,8,0.35)';
+      c.beginPath(); capsule(c, SX[NECK] + vx * 1.2 * S, SY[NECK] + vy * 1.2 * S, 2.2 * S, SX[NECK] + vx * 2.6 * S, SY[NECK] + vy * 2.6 * S, 2.0 * S); c.fill();
+    }
     // eye shows the facing direction
-    const ha = Math.atan2(py[HEAD] - py[NECK], px[HEAD] - px[NECK]) + PI / 2;
-    const ex = X(HEAD) + (Math.cos(ha) * faceS * 5.5 - Math.sin(ha) * -1.5) * scale;  // eye slides across while he turns
-    const ey = Y(HEAD) + (Math.sin(ha) * faceS * 5.5 + Math.cos(ha) * -1.5) * scale;
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(ex, ey, 2.2 * scale, 0, TAU); ctx.fill();
-    // near side
-    seg([PELV, KA, AA], 10, near);
-    seg([AA, TA], 6.5, ACCENT);
-    seg([NECK, EA, HA], 7.5, near);
-    if (gloves > 0) { drawSmear(HA, scale, groundY, false, gloves); drawGlove(X, Y, EA, HA, scale, false, gloves); }
+    c.fillStyle = '#ffffff';
+    c.beginPath(); c.ellipse(eye[0], eye[1], 2.1 * S, 2.5 * S, Math.atan2(SY[HEAD] - SY[NECK], SX[HEAD] - SX[NECK]) + PI / 2, 0, TAU); c.fill();
+    // near arm: a thin edge keeps it readable across the torso
+    const pArm = new Path2D();
+    armPath(pArm, EA, HA, S, gloves < 0.5);
+    c.strokeStyle = INK_EDGE; c.lineWidth = 2.2 * S; c.lineJoin = 'round'; c.stroke(pArm);
+    rim(pArm);
+    if (gloves > 0) { drawSmear(HA, S, gY, false, gloves); drawGlove(X, Y, EA, HA, S, false, gloves); }
   }
 
   // A fist moving fast leaves a short smear along the path it just took: widest and strongest right
@@ -4861,26 +5557,30 @@
 
   // Faint copies of where he just was, one flat colour.
   function drawGhost(g, scale, groundY, alpha) {
-    const X = i => (g.x[i] - camX) * scale + W / 2, Y = i => groundY + g.y[i] * scale;
-    ctx.strokeStyle = `rgba(27,31,36,${alpha.toFixed(3)})`; ctx.fillStyle = ctx.strokeStyle;
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const seg = (pts, w) => {
-      ctx.lineWidth = w * scale; ctx.beginPath(); ctx.moveTo(X(pts[0]), Y(pts[0]));
-      for (let k = 1; k < pts.length; k++) ctx.lineTo(X(pts[k]), Y(pts[k]));
-      ctx.stroke();
-    };
-    seg([PELV, NECK, HEAD], 14); seg([PELV, KA, AA, TA], 9); seg([PELV, KB, AB, TB], 9);
-    seg([NECK, EA, HA], 7); seg([NECK, EB, HB], 7);
-    ctx.beginPath(); ctx.arc(X(HEAD), Y(HEAD), 11 * scale, 0, TAU); ctx.fill();
+    for (let i = 0; i < N; i++) { SX[i] = (g.x[i] - camX) * scale + W / 2; SY[i] = groundY + g.y[i] * scale; }
+    ctx.fillStyle = `rgba(27,31,36,${alpha.toFixed(3)})`;
+    ctx.beginPath();
+    torsoPath(ctx, scale); legPath(ctx, KA, AA, TA, scale); legPath(ctx, KB, AB, TB, scale);
+    armPath(ctx, EA, HA, scale, true); armPath(ctx, EB, HB, scale, true); headPath(ctx, scale);
+    ctx.fill();
   }
 
+  // dust: the sim's puffs (landings, take-offs, moves) and the footfall puffs, as soft sprites
   function drawDust(scale, groundY) {
+    const P = GFX.puff;
+    if (!P || (!parts.length && !puffs.length)) return;
+    const a0 = ctx.globalAlpha;
     for (const q of parts) {
-      const u = q.life / q.max;
-      const r = q.r * (1 + 1.6 * u) * scale;
-      ctx.fillStyle = `rgba(226,234,240,${(0.5 * (1 - u) * (1 - u)).toFixed(3)})`;
-      ctx.beginPath(); ctx.arc((q.x - camX) * scale + W / 2, groundY + q.y * scale - r * 0.4, r, 0, TAU); ctx.fill();
+      const u = q.life / q.max, r = q.r * (1 + 1.6 * u) * scale * 1.5;
+      ctx.globalAlpha = a0 * 0.7 * (1 - u) * (1 - u);
+      ctx.drawImage(P, (q.x - camX) * scale + W / 2 - r, groundY + q.y * scale - r * 1.25, r * 2, r * 2);
     }
+    for (const q of puffs) {
+      const u = q.t / q.max, r = q.r * (1 + 1.3 * u) * scale * 1.5;
+      ctx.globalAlpha = a0 * 0.5 * (1 - u) * (1 - u * 0.5);
+      ctx.drawImage(P, (q.x - camX) * scale + W / 2 - r, groundY + q.y * scale - r * 1.2, r * 2, r * 2);
+    }
+    ctx.globalAlpha = a0;
   }
 
   // Fallback when hud.js is missing: just the status word.
@@ -4922,68 +5622,128 @@
     ctx.restore();
   }
 
+  // ---- camera: follows his interpolated hips with a velocity lookahead (eased in and out), eases up and down
+  // with the surface he is on, pulls back a touch at a sprint; shakes only for hard landings and big punches
+  let camLook = 0, camLookV = 0, camBV = 0, camYV = 0, zoom = 1, zoomV = 0, zoomSettled = true;
+  function spring(x, v, goal, w, dt) {           // critically damped, exact for a fixed goal: [x, v]
+    const e = Math.exp(-w * dt), d = x - goal, b = (v + w * d) * dt;
+    return [goal + (d + b) * e, (v - w * b) * e];
+  }
   let hudFailed = false;
-  function render() {
+  function render(alpha, fdt) {
     if (!ctx || W < 2) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // The HUD uses the top-left corner and the bottom ~28% (both corners). Ground line at 70%
-    // keeps his feet above that band; he stays near the middle so the corners stay clear.
+    const now = performance.now();
+    fdt = clamp(Number.isFinite(fdt) ? fdt : 0, 0, 0.05);
+    alpha = clamp(Number.isFinite(alpha) ? alpha : 1, 0, 1);
+    // the pose between the last two physics states (a jump of more than a hand's width in one step is a teleport)
+    if (Math.abs(px[PELV] - rpx[PELV]) + Math.abs(py[PELV] - rpy[PELV]) > 60) { rpx.set(px); rpy.set(py); }
+    for (let i = 0; i < N; i++) { ipx[i] = rpx[i] + (px[i] - rpx[i]) * alpha; ipy[i] = rpy[i] + (py[i] - rpy[i]) * alpha; }
+    // teleported (tests, a reset): drop the trails and the camera's momentum
+    if (!(Math.abs(ipx[PELV] - lastHipX) + Math.abs(ipy[PELV] - lastHipY) < 150)) { resetFx(); camLookV = 0; camBV = 0; camYV = 0; camLook = 0; zoomV = 0; }
+    lastHipX = ipx[PELV]; lastHipY = ipy[PELV];
+    // The HUD uses the top-left corner and the bottom ~28% (both corners). Ground line at 70% keeps his feet above
+    // that band; he stays near the middle so the corners stay clear.
     const groundY = Math.round(H * 0.7);
-    const scale = clamp((groundY * 0.6) / 170, 0.5, 2.4);
-    const look = clamp(vAct * 0.2, -W * 0.1 / scale, W * 0.1 / scale);
+    const bs = clamp((groundY * 0.6) / 170, 0.5, 2.4);
+    ensureGfx(groundY, bs);
+    const calm = reduceMotion();
+    // pull back a little at a sprint (top quality only: zooming blits the cached block faces scaled)
+    const zGoal = mode === 'walk' && phase === 'up' && lvl === 0 && !calm ? 1 - 0.055 * smooth((Math.abs(vAct) / VMAX - 0.62) / 0.38) : 1;
+    [zoom, zoomV] = spring(zoom, zoomV, zGoal, 1.8, fdt);
+    zoomSettled = Math.abs(zoom - zGoal) < 0.0006 && Math.abs(zoomV) < 0.002;
+    if (zoomSettled) { zoom = zGoal; zoomV = 0; }
+    const scale = bs * zoom;
+    // look ahead of him in the direction he moves (eased: no lurch when he turns or stops)
+    const lookGoal = mode === 'walk' ? clamp(vAct * 0.42, -W * 0.2 / scale, W * 0.2 / scale) : 0;
+    [camLook, camLookV] = spring(camLook, camLookV, lookGoal, 2.4, fdt);
     // in the gym the camera frames him and the bag together (same floor line)
     const mix = smooth(sceneMix);
-    const camGoalX = mix > 0 ? lerp(px[PELV] + look, (px[PELV] + bagNowX()) / 2, mix) : px[PELV] + look;
-    camX += (camGoalX - camX) * 0.08;
+    const hipX = ipx[PELV];
+    let bagAt = 0;
+    if (mix > 0) {      // frame the bag's mount, not its swing: the view holds still while he works the bag
+      const st = aCall('state'), mx = st && st.mount && Number.isFinite(st.mount.x) && st.active !== false ? st.mount.x : NaN;
+      bagAt = Number.isFinite(mx) ? mx : bagNowX();
+    }
+    const camGoalX = mix > 0 ? lerp(hipX + camLook, (hipX + bagAt) / 2, mix) : hipX + camLook;
+    camX += (camGoalX - camX) * (1 - Math.exp(-fdt * 10));
     // high jumps: the camera rises a little so his head stays in view (the ground slides down,
     // never more than ~13% of the view, so it stays on screen)
     let top = 0;
-    for (let i = 0; i < N; i++) top = Math.max(top, -py[i] + RAD[i]);
+    for (let i = 0; i < N; i++) top = Math.max(top, -ipy[i] + RAD[i]);
     // v5: the view rises with the surface he is on (platforms, a hang, a climb) and comes down after him
     const bGoal = camBaseGoal();
-    camB += (bGoal - camB) * (bGoal > camB ? 0.06 : 0.11);
-    if (Math.abs(bGoal - camB) < 0.05) camB = bGoal;
+    [camB, camBV] = spring(camB, camBV, bGoal, bGoal > camB ? 4.2 : 5.6, fdt);
+    if (Math.abs(bGoal - camB) < 0.05 && Math.abs(camBV) < 0.5) { camB = bGoal; camBV = 0; }
     const camGoal = camB + clamp(top - camB + H * 0.13 / scale - groundY / scale, 0, H * 0.13 / scale);
-    camY += (camGoal - camY) * (camGoal > camY ? 0.18 : camGoal < camY - 40 ? 0.12 : 0.07);
+    [camY, camYV] = spring(camY, camYV, camGoal, camGoal > camY ? 9 : camGoal < camY - 40 ? 6.5 : 4.6, fdt);
     const gY = groundY + camY * scale;
-    const now = performance.now();
-    const fdt = lastRender ? Math.min(0.1, (now - lastRender) / 1000) : 0;
+    const fdtR = lastRender ? Math.min(0.1, (now - lastRender) / 1000) : 0;
     lastRender = now;
-    const calm = reduceMotion();
-    let sx = 0, sy = 0;
+    let shx = 0, shy = 0;
     if (shakeT > 0 && !calm) {
-      const a = 3 * (shakeT / 0.15);
-      sx = Math.sin(now * 0.09) * a; sy = Math.cos(now * 0.13) * a * 0.7;
+      const a = 2.6 * (shakeT / 0.15);
+      shx = Math.sin(now * 0.09) * a; shy = Math.cos(now * 0.13) * a * 0.7;
     }
     // a big punch on the bag: a short, sharp shake (in real time, so it plays through the hit-stop)
-    fShakeT = Math.max(0, fShakeT - fdt);
+    fShakeT = Math.max(0, fShakeT - fdtR);
     if (fShakeT > 0 && !calm) {
       const a = fShakeA * (fShakeT / 0.16) * (fShakeT / 0.16);
-      sx += Math.sin(now * 0.11) * a; sy += Math.cos(now * 0.157) * a * 0.6;
+      shx += Math.sin(now * 0.11) * a; shy += Math.cos(now * 0.157) * a * 0.6;
     }
+    // whole device pixels for the shake and the world origin, so every cached layer lands on the pixel grid
+    shx = Math.round(shx * dpr) / dpr; shy = Math.round(shy * dpr) / dpr;
+    devOX = (W / 2 - camX * scale + shx) * dpr;
+    devGY = Math.round((gY + shy) * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.save();
-    ctx.translate(sx, sy);
-    const view = { w: W, h: H, scale, camX, groundY: gY, t: now / 1000 };
+    ctx.translate(shx, shy);
+    const view = { w: W, h: H, scale, camX, groundY: gY, t: now / 1000, rs: dpr, devX: devOX, devGY, ox: shx, oy: shy, zooming: !zoomSettled };
     const A = arena();
     // gym <-> outdoors: the gym underneath, the sky and road fading out over it
     if (mix > 0 && A && typeof A.drawBackground === 'function') drawLayer(A, 'drawBackground', view, 1);
     if (mix < 1) {
       if (mix > 0) { ctx.save(); ctx.globalAlpha = 1 - mix; }
-      drawBackground(scale, gY);
+      drawBackground(scale, gY, groundY, bs, shx, shy);
       drawGround(scale, gY);
       drawWorld('draw', view);           // v5: the obstacle course, behind him
       if (mix > 0) ctx.restore();
     }
     if (mix > 0 && A && typeof A.drawBag === 'function') drawLayer(A, 'drawBag', view, mix);
-    // ghost trail while flying fast (or spinning)
-    for (const g of trail) g.age += fdt;
+    // render-side juice, in real time (the scarf hangs and trails with reduced motion too, just no flutter)
+    {
+      if (fdt > 0) {
+        const hvx = ipx[HEAD] - ipx[NECK], hvy = ipy[HEAD] - ipy[NECK], hl = Math.hypot(hvx, hvy) || 1;
+        const tvx = ipx[NECK] - ipx[PELV], tvy = ipy[NECK] - ipy[PELV], tl = Math.hypot(tvx, tvy) || 1, fsg = faceS >= 0 ? 1 : -1;
+        scUx = tvx / tl; scUy = tvy / tl; scFx = -scUy * fsg; scFy = scUx * fsg;    // his spine and his front
+        scarfStep(ipx[NECK] + hvx / hl * 3 - (-hvy / hl) * faceS * 6, ipy[NECK] + hvy / hl * 3 - (hvx / hl) * faceS * 6, fdt, calm);
+      }
+      if (!calm) fxStep(fdt, now / 1000); else { puffs.length = 0; streaks.length = 0; }
+    }
+    // contact shadow: on the surface below him; shrinks and fades as he leaves it
+    {
+      const gSh = groundUnder(ipx[PELV], Math.max(ipy[AA], ipy[AB]), 6);
+      const up = Math.max(0, Math.min(-ipy[AA], -ipy[AB], -ipy[PELV] + 10) - gSh - 4);
+      const sk = 1 / (1 + up / 110);
+      const shW = (30 + clamp(-ipy[PELV] - gSh, 0, 90) * 0.1) * (0.45 + 0.55 * sk) * scale;
+      const shH = 7 * scale * (0.6 + 0.4 * sk);
+      const a0 = ctx.globalAlpha;
+      ctx.globalAlpha = a0 * (0.75 * (0.35 + 0.65 * sk));
+      ctx.drawImage(GFX.blob, (ipx[PELV] + (ipx[AA] + ipx[AB] - 2 * ipx[PELV]) * 0.25 - camX) * scale + W / 2 - shW, gY - gSh * scale - shH * 0.5 + 1.5 * scale, shW * 2, shH * 1.6);
+      ctx.globalAlpha = a0;
+    }
+    drawStreaks(scale, gY);
+    // ghost trail while flying fast (or spinning), sampled in real time
+    for (const g of trail) g.age += fdtR;
     while (trail.length && trail[0].age > 0.12) trail.shift();
     const [, , cvx, cvy] = jst === 3 ? comVel() : [0, 0, 0, 0];
+    trailT += fdtR;
     if (jst === 3 && !calm && (Math.hypot(cvx, cvy) > 330 || Math.abs(airW) > 6)) {
-      if (++trailTick % 2 === 0) { trail.push({ x: Float64Array.from(px), y: Float64Array.from(py), age: 0 }); if (trail.length > 3) trail.shift(); }
+      if (trailT >= 1 / 60) { trailT = 0; trail.push({ x: Float64Array.from(ipx), y: Float64Array.from(ipy), age: 0 }); if (trail.length > 3) trail.shift(); }
     }
-    for (const g of trail) drawGhost(g, scale, gY, 0.11 * (1 - g.age / 0.12));
-    drawFigure(scale, gY);
+    for (const g of trail) drawGhost(g, scale, gY, 0.1 * (1 - g.age / 0.12));
+    const gloves = fightW > 0 && phase !== 'fallen' ? smooth(clamp(fightW * 2.5, 0, 1)) : 0;
+    drawSmears(scale, gY, gloves);
+    drawFigure(scale, gY, gloves);
     drawDust(scale, gY);
     if (mix < 1) drawWorld('drawFront', view, 1 - mix);   // anything of the course that covers him
     if (mix > 0 && A && typeof A.drawFx === 'function') drawLayer(A, 'drawFx', view, 1);
@@ -5004,6 +5764,7 @@
       const pad = W < 480 ? 12 : 20;
       ctx.fillText(inputMissing ? 'input.js not loaded' : 'no controller — use the keys', W - pad, pad + 4);
     }
+    if (showFps) drawFps();
   }
 
   // ---------- input ----------
@@ -5069,6 +5830,7 @@
   input = readInput();
   comYs = input.cy; // start at whatever height the throttle is resting at
   resetPose(0);
+  rpx.set(px); rpy.set(py);
   if (canvas) {
     resize();
     if ('ResizeObserver' in window) new ResizeObserver(resize).observe(canvas.parentElement);
@@ -5089,8 +5851,12 @@
     acc += Math.min(dt, 0.1);
     syncFacing();
     input = readInput();
-    while (acc >= DT) { step(DT); acc -= DT; }
-    render();
+    const t0 = performance.now();
+    let n = 0;
+    // fixed 120 Hz physics; the state before each step is kept (rpx/rpy) so drawing can interpolate between the last two
+    while (acc >= DT) { rpx.set(px); rpy.set(py); step(DT); acc -= DT; n++; }
+    render(acc / DT, dt);
+    pace(now, dt * 1000, performance.now() - t0);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
